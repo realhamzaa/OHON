@@ -99,6 +99,12 @@ class DistributionService
         });
     }
 
+    /** Remaining quantities after a delivery, for the success message. */
+    public function lookupRemaining(Entitlement $e): array
+    {
+        return $this->entitlements->remaining($e);
+    }
+
     /** @return array{0:string,1:string,2:bool} */
     private function resolveRecipient(Entitlement $e, ?array $recipient): array
     {
