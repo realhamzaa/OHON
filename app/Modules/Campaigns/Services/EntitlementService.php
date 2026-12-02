@@ -86,9 +86,9 @@ class EntitlementService
      * Record a (possibly partial) delivery: [aid_type_id => quantity]. Locks the entitlement
      * rows so two devices cannot deliver the same quantity twice.
      */
-    public function recordDelivery(Entitlement $e, array $quantities, ?User $actor = null, ?string $centerId = null): Entitlement
+    public function recordDelivery(Entitlement $e, array $quantities, ?User $actor = null, ?string $centerId = null, ?string $receiptId = null): Entitlement
     {
-        return DB::transaction(function () use ($e, $quantities, $actor, $centerId) {
+        return DB::transaction(function () use ($e, $quantities, $actor, $centerId, $receiptId) {
             $e = Entitlement::whereKey($e->id)->lockForUpdate()->firstOrFail();
             $campaign = Campaign::findOrFail($e->campaign_id);
 
@@ -116,7 +116,7 @@ class EntitlementService
                 $item->save();
                 EntitlementDelivery::create([
                     'organization_id' => $e->organization_id, 'entitlement_id' => $e->id, 'entitlement_item_id' => $item->id,
-                    'quantity' => $qty, 'recorded_by' => $actor?->id, 'center_id' => $centerId,
+                    'quantity' => $qty, 'recorded_by' => $actor?->id, 'center_id' => $centerId, 'receipt_id' => $receiptId,
                 ]);
                 $any = true;
             }

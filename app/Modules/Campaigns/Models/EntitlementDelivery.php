@@ -11,7 +11,7 @@ class EntitlementDelivery extends Model
 {
     use HasUuids;
 
-    protected $fillable = ['organization_id', 'entitlement_id', 'entitlement_item_id', 'quantity', 'recorded_by', 'center_id'];
+    protected $fillable = ['organization_id', 'entitlement_id', 'entitlement_item_id', 'quantity', 'recorded_by', 'center_id', 'receipt_id'];
 
     protected $casts = ['quantity' => 'decimal:2'];
 
