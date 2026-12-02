@@ -42,10 +42,10 @@ class CampaignService
             throw new InvalidArgumentException('Aid type belongs to another organization.');
         }
         if (! in_array($c->status, ['draft', 'preparing'], true)) {
-            throw ValidationException::withMessages(['status' => 'Aid items can only change while the campaign is draft or preparing.']);
+            throw ValidationException::withMessages(['status' => 'بنود المساعدة تتغير فقط أثناء المسودة أو التحضير.']);
         }
         if (! in_array($mode, ['individual', 'household'], true) || $base < 0 || $perMember < 0) {
-            throw ValidationException::withMessages(['mode' => 'Invalid mode or quantity.']);
+            throw ValidationException::withMessages(['mode' => 'النمط أو الكمية غير صالحين.']);
         }
 
         return CampaignAidItem::updateOrCreate(
@@ -60,19 +60,19 @@ class CampaignService
             $c = Campaign::whereKey($c->id)->lockForUpdate()->firstOrFail();
 
             if (! in_array($to, self::FLOW[$c->status] ?? [], true)) {
-                throw ValidationException::withMessages(['status' => "Cannot change campaign from {$c->status} to {$to}."]);
+                throw ValidationException::withMessages(['status' => 'لا يمكن تغيير حالة الحملة من ' . $c->status . ' إلى ' . $to . '.']);
             }
             if (in_array($to, ['approved', 'cancelled'], true)) {
                 $perm = $to === 'approved' ? 'campaigns.approve' : 'campaigns.cancel';
                 if (! $actor || ! $this->access->can($actor, $c->organization_id, $perm)) {
-                    throw ValidationException::withMessages(['permission' => "Missing permission {$perm}."]);
+                    throw ValidationException::withMessages(['permission' => "لا تملك الصلاحية المطلوبة ({$perm})."]);
                 }
             }
             if ($to === 'approved' && ! $c->items()->exists()) {
-                throw ValidationException::withMessages(['items' => 'Add at least one aid item before approval.']);
+                throw ValidationException::withMessages(['items' => 'أضف بند مساعدة واحداً على الأقل قبل الاعتماد.']);
             }
             if ($to === 'cancelled' && ($reason === null || trim($reason) === '')) {
-                throw ValidationException::withMessages(['reason' => 'A reason is required to cancel.']);
+                throw ValidationException::withMessages(['reason' => 'سبب الإلغاء مطلوب.']);
             }
 
             $old = $c->status;

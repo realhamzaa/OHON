@@ -36,7 +36,7 @@ class AssignmentService
     {
         $c = Campaign::findOrFail($c->id);
         if ($c->status !== 'preparing') {
-            throw ValidationException::withMessages(['status' => 'Assignments are generated while the campaign is preparing.']);
+            throw ValidationException::withMessages(['status' => 'يتم توزيع المراكز أثناء مرحلة التحضير فقط.']);
         }
 
         return DB::transaction(function () use ($c) {
@@ -89,7 +89,7 @@ class AssignmentService
     public function reassign(DistributionAssignment $a, Center $to, string $reason, ?User $actor): DistributionAssignment
     {
         if (trim($reason) === '') {
-            throw ValidationException::withMessages(['reason' => 'A reason is required.']);
+            throw ValidationException::withMessages(['reason' => 'السبب مطلوب.']);
         }
         if ($to->organization_id !== $a->organization_id) {
             throw new \InvalidArgumentException('Center belongs to another organization.');
@@ -101,7 +101,7 @@ class AssignmentService
             $c = Campaign::findOrFail($a->campaign_id);
 
             if (in_array($c->status, ['closed', 'cancelled'], true)) {
-                throw ValidationException::withMessages(['campaign' => "Campaign is {$c->status}."]);
+                throw ValidationException::withMessages(['campaign' => 'الحملة ' . $c->status . ' ولا يمكن تعديل التوزيع.']);
             }
             $after = in_array($c->status, ['approved', 'active'], true);
             $need = ['assignments.reassign'];
@@ -110,11 +110,11 @@ class AssignmentService
             }
             foreach ($need as $perm) {
                 if (! $actor || ! $this->access->can($actor, $a->organization_id, $perm)) {
-                    throw ValidationException::withMessages(['permission' => "Missing permission {$perm}."]);
+                    throw ValidationException::withMessages(['permission' => "لا تملك الصلاحية المطلوبة ({$perm})."]);
                 }
             }
             if ($this->hasDelivery($e)) {
-                throw ValidationException::withMessages(['assignment' => 'Part of this entitlement was already delivered; it cannot move to another center.']);
+                throw ValidationException::withMessages(['assignment' => 'تم تسليم جزء من هذا الاستحقاق، لا يمكن نقله إلى مركز آخر.']);
             }
             if ($a->center_id === $to->id) {
                 return $a;

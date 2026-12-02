@@ -10,5 +10,7 @@ class PermissionCatalog
         'assignments.reassign', 'assignments.reassign_after_approval',
         'distribution.deliver',
         'users.manage',
+        'beneficiaries.view', 'beneficiaries.manage', 'households.manage', 'geo.manage',
+        'campaigns.view', 'campaigns.manage',
     ];
 }
