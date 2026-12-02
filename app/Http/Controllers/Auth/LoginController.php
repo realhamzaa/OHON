@@ -19,7 +19,10 @@ class LoginController extends Controller
 
     public function login(Request $request, AccountService $accounts)
     {
-        $data = $request->validate(['login' => ['required', 'string', 'max:255'], 'password' => ['required', 'string']]);
+        $data = $request->validate(['login' => ['required', 'string', 'max:255'], 'password' => ['required', 'string']], [
+            'login.required' => 'أدخل اسم المستخدم أو البريد الإلكتروني.',
+            'password.required' => 'أدخل كلمة المرور.',
+        ]);
         $login = mb_strtolower(trim($data['login']));
         $field = str_contains($login, '@') ? 'email' : 'username'; // username or email
         $throttleKey = $login.'|'.$request->ip();

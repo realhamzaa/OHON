@@ -68,7 +68,7 @@ class DistributionService
     public function deliver(Campaign $c, Entitlement $e, string $centerId, array $quantities, string $requestKey, ?array $recipient, ?User $actor): DistributionReceipt
     {
         if (trim($requestKey) === '') {
-            throw ValidationException::withMessages(['request_key' => 'Missing request key.']);
+            throw ValidationException::withMessages(['request_key' => 'مفتاح الطلب مفقود.']);
         }
 
         return DB::transaction(function () use ($c, $e, $centerId, $quantities, $requestKey, $recipient, $actor) {
@@ -79,11 +79,11 @@ class DistributionService
                 return $existing;
             }
             if ($e->campaign_id !== $c->id) {
-                throw ValidationException::withMessages(['entitlement' => 'Entitlement is not part of this campaign.']);
+                throw ValidationException::withMessages(['entitlement' => 'هذا الاستحقاق ليس ضمن هذه الحملة.']);
             }
             $assignment = DistributionAssignment::where('campaign_id', $c->id)->where('entitlement_id', $e->id)->first();
             if (! $assignment || $assignment->center_id !== $centerId) {
-                throw ValidationException::withMessages(['center' => 'This beneficiary is not assigned to this center.']);
+                throw ValidationException::withMessages(['center' => 'هذا المستفيد غير مسجّل لهذا المركز.']);
             }
 
             [$name, $nid, $proxy] = $this->resolveRecipient($e, $recipient);
@@ -121,13 +121,13 @@ class DistributionService
 
         if ($recipient === null || ($owner && $givenNid === $owner->national_id)) {
             if (! $owner) {
-                throw ValidationException::withMessages(['recipient' => 'This household has no head; enter the recipient name and national ID.']);
+                throw ValidationException::withMessages(['recipient' => 'لا يوجد رب أسرة لهذه الأسرة. أدخل اسم المستلم ورقم هويته.']);
             }
 
             return [$owner->full_name, $owner->national_id, false];
         }
         if ($givenName === '' || $givenNid === '') {
-            throw ValidationException::withMessages(['recipient' => 'Recipient name and national ID are required when someone else collects.']);
+            throw ValidationException::withMessages(['recipient' => 'اسم المستلم ورقم هويته مطلوبان عندما يستلم شخص آخر.']);
         }
 
         return [$givenName, $givenNid, true];

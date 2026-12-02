@@ -35,7 +35,7 @@ class EntitlementService
     {
         $c = Campaign::findOrFail($c->id); // always judge by the stored status, not a stale object
         if ($c->status !== 'preparing') {
-            throw ValidationException::withMessages(['status' => 'Entitlements are generated while the campaign is preparing.']);
+            throw ValidationException::withMessages(['status' => 'يتم توليد الاستحقاقات أثناء مرحلة التحضير فقط.']);
         }
 
         return DB::transaction(function () use ($c, $beneficiaryIds) {
@@ -93,10 +93,10 @@ class EntitlementService
             $campaign = Campaign::findOrFail($e->campaign_id);
 
             if ($campaign->status !== 'active') {
-                throw ValidationException::withMessages(['campaign' => 'Deliveries are only allowed while the campaign is active.']);
+                throw ValidationException::withMessages(['campaign' => 'التسليم مسموح فقط أثناء كون الحملة نشطة.']);
             }
             if ($e->status === 'closed' || $e->status === 'complete') {
-                throw ValidationException::withMessages(['entitlement' => "Entitlement is {$e->status}."]);
+                throw ValidationException::withMessages(['entitlement' => 'الاستحقاق ' . (['complete' => 'مكتمل', 'closed' => 'مغلق'][$e->status] ?? $e->status) . ' ولا يمكن التسليم عليه.']);
             }
             $items = EntitlementItem::where('entitlement_id', $e->id)->lockForUpdate()->get()->keyBy('aid_type_id');
             $any = false;
@@ -107,10 +107,10 @@ class EntitlementService
                 }
                 $item = $items->get($aidTypeId);
                 if (! $item) {
-                    throw ValidationException::withMessages(['quantities' => 'Aid type is not part of this entitlement.']);
+                    throw ValidationException::withMessages(['quantities' => 'نوع المساعدة غير موجود ضمن هذا الاستحقاق.']);
                 }
                 if (self::cents($qty) < 0 || self::cents($qty) > self::cents($item->remaining())) {
-                    throw ValidationException::withMessages(['quantities' => 'Quantity must be positive and not more than the remaining quantity.']);
+                    throw ValidationException::withMessages(['quantities' => 'الكمية يجب أن تكون موجبة وألا تزيد عن المتبقي.']);
                 }
                 $item->delivered_quantity = number_format((float) $item->delivered_quantity + (float) $qty, 2, '.', '');
                 $item->save();
@@ -121,7 +121,7 @@ class EntitlementService
                 $any = true;
             }
             if (! $any) {
-                throw ValidationException::withMessages(['quantities' => 'Enter at least one quantity.']);
+                throw ValidationException::withMessages(['quantities' => 'أدخل كمية واحدة على الأقل.']);
             }
 
             $complete = $items->every(fn ($i) => self::cents($i->delivered_quantity) >= self::cents($i->entitled_quantity));
@@ -137,16 +137,16 @@ class EntitlementService
     public function close(Entitlement $e, string $reason, ?User $actor): Entitlement
     {
         if (trim($reason) === '') {
-            throw ValidationException::withMessages(['reason' => 'A reason is required.']);
+            throw ValidationException::withMessages(['reason' => 'السبب مطلوب.']);
         }
         if (! $actor || ! $this->access->can($actor, $e->organization_id, 'entitlements.close')) {
-            throw ValidationException::withMessages(['permission' => 'Missing permission entitlements.close.']);
+            throw ValidationException::withMessages(['permission' => 'لا تملك صلاحية إغلاق الاستحقاق (entitlements.close).']);
         }
 
         return DB::transaction(function () use ($e, $reason, $actor) {
             $e = Entitlement::whereKey($e->id)->lockForUpdate()->firstOrFail();
             if ($e->status === 'complete' || $e->status === 'closed') {
-                throw ValidationException::withMessages(['entitlement' => "Entitlement is already {$e->status}."]);
+                throw ValidationException::withMessages(['entitlement' => 'الاستحقاق مغلق أو مكتمل مسبقاً.']);
             }
             $old = $e->status;
             $e->update(['status' => 'closed', 'closed_reason' => $reason, 'closed_by' => $actor->id, 'closed_at' => now()]);

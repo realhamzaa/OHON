@@ -20,12 +20,12 @@ class EnsureAccountReady
             $request->session()->regenerateToken();
 
             return $request->expectsJson()
-                ? response()->json(['message' => 'Account is not active.'], 401)
+                ? response()->json(['message' => 'الحساب غير مفعّل.'], 401)
                 : redirect()->route('login');
         }
         if ($user->must_change_password) {
             return $request->expectsJson()
-                ? response()->json(['message' => 'Password change required.'], 403)
+                ? response()->json(['message' => 'يجب تغيير كلمة المرور أولاً.'], 403)
                 : redirect()->route('password.change');
         }
 

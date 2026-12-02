@@ -53,7 +53,10 @@ class PosController extends Controller
     public function lookup(Request $request, Campaign $campaign, Center $center): JsonResponse
     {
         $this->authorizePos($request, $campaign, $center);
-        $data = $request->validate(['national_id' => ['required', 'string', 'max:60']]);
+        $data = $request->validate(['national_id' => ['required', 'string', 'max:60']], [
+            'national_id.required' => 'أدخل رقم الهوية.',
+            'national_id.max' => 'رقم الهوية طويل جداً.',
+        ]);
 
         $r = $this->distribution->lookup($campaign->organization_id, $campaign, $data['national_id'], $center->id);
         if (! $r) {
@@ -84,6 +87,15 @@ class PosController extends Controller
             'recipient' => ['nullable', 'array'],
             'recipient.name' => ['nullable', 'string', 'max:200'],
             'recipient.national_id' => ['nullable', 'string', 'max:30'],
+        ], [
+            'entitlement_id.*' => 'الاستحقاق غير صالح.',
+            'request_key.*' => 'مفتاح الطلب غير صالح.',
+            'quantities.required' => 'أدخل الكميات.',
+            'quantities.array' => 'الكميات غير صالحة.',
+            'quantities.*.numeric' => 'الكمية يجب أن تكون رقماً.',
+            'quantities.*.min' => 'الكمية لا يمكن أن تكون سالبة.',
+            'recipient.name.max' => 'اسم المستلم طويل جداً.',
+            'recipient.national_id.max' => 'رقم هوية المستلم طويل جداً.',
         ]);
 
         $entitlement = Entitlement::where('organization_id', $campaign->organization_id)
