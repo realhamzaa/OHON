@@ -8,6 +8,7 @@ use App\Modules\Beneficiaries\Models\HouseholdMember;
 use App\Modules\Beneficiaries\Services\BeneficiaryService;
 use App\Modules\Beneficiaries\Services\HouseholdService;
 use App\Modules\Geo\Models\Area;
+use App\Modules\Geo\Services\AddressService;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
@@ -47,6 +48,9 @@ class HouseholdController extends AdminController
             'past' => HouseholdMember::with('beneficiary')->where('household_id', $household->id)->whereNotNull('left_at')->orderByDesc('left_at')->get(),
             'addresses' => $household->addresses()->with('area')->orderByDesc('valid_from')->get(),
             'areas' => Area::where('organization_id', $org)->where('is_active', true)->orderBy('name')->get(),
+            'addr' => app(AddressService::class),
+            'addrOptions' => app(AddressService::class)->options($org),
+            'centers' => \Illuminate\Support\Facades\DB::table('centers')->where('organization_id', $org)->orderBy('name')->get(['name']),
         ]);
     }
 
@@ -106,13 +110,16 @@ class HouseholdController extends AdminController
         $org = $this->allow($r, 'households.manage');
         $this->own($r, $household);
         $data = $this->validateAr($r, [
-            'area_id' => ['nullable', 'uuid', Rule::exists('areas', 'id')->where('organization_id', $org)],
+            'city_id' => ['nullable', 'uuid'],
+            'neighborhood_id' => ['nullable', 'uuid'],
+            'area_id' => ['nullable', 'uuid'],
             'address_line' => ['nullable', 'string', 'max:500'],
-        ], ['area_id' => 'المنطقة', 'address_line' => 'العنوان']);
-        if (empty($data['area_id']) && empty($data['address_line'])) {
-            throw ValidationException::withMessages(['area_id' => 'اختر منطقة أو اكتب العنوان.']);
+        ], ['city_id' => 'المدينة', 'neighborhood_id' => 'الحي', 'area_id' => 'المنطقة', 'address_line' => 'أقرب معلم']);
+        $area = app(AddressService::class)->resolveArea($org, $data['city_id'] ?? null, $data['neighborhood_id'] ?? null, $data['area_id'] ?? null);
+        if (! $area && empty($data['address_line'])) {
+            throw ValidationException::withMessages(['area_id' => 'اختر المدينة أو اكتب أقرب معلم.']);
         }
-        $this->svc->changeAddress($household, ! empty($data['area_id']) ? Area::find($data['area_id']) : null, $data['address_line'] ?? null, $r->user());
+        $this->svc->changeAddress($household, $area, $data['address_line'] ?? null, $r->user());
 
         return back()->with('ok', 'تم تغيير العنوان (العنوان السابق محفوظ في السجل).');
     }

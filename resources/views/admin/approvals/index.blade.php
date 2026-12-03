@@ -24,14 +24,19 @@
 
 @if ($canConfigure)
 <h2 class="mt-6 mb-2 font-bold">إعداد خطوات الموافقة</h2>
-<p class="mb-2 text-sm text-slate-600">لكل نوع حتى 3 خطوات، كل خطوة تتطلب صلاحية معيّنة. اتركها فارغة للوضع الافتراضي (خطوة واحدة: approvals.decide).</p>
+<p class="mb-3 text-sm text-slate-600">لكل نوع حتى 3 خطوات، وكل خطوة تتطلب صلاحية معيّنة بالترتيب. اتركها فارغة للوضع الافتراضي (خطوة واحدة: «اتخاذ قرار الموافقة»).</p>
 @foreach ($types as $t => $label)
-<form method="POST" action="{{ route('admin.approvals.flows') }}" class="mb-2 flex flex-wrap items-center gap-2 rounded bg-white p-3 shadow">@csrf<input type="hidden" name="type" value="{{ $t }}">
-    <b class="w-48">{{ $label }}</b>
+<form method="POST" action="{{ route('admin.approvals.flows') }}" class="mb-3 card">@csrf<input type="hidden" name="type" value="{{ $t }}">
+    <div class="mb-3 font-bold">{{ $label }}</div>
+    <div class="grid gap-3 md:grid-cols-3">
     @for ($i = 0; $i < 3; $i++)
-        <select name="steps[]" class="rounded border p-1"><option value="">-</option>@foreach ($permissions as $perm)<option value="{{ $perm }}" @selected(($flows[$t][$i] ?? null) === $perm)>{{ $perm }}</option>@endforeach</select>
+        <div>
+            <label class="mb-1 block text-xs text-slate-500">الخطوة {{ $i + 1 }}</label>
+            <select name="steps[]" class="w-full"><option value="">— بدون —</option>@foreach ($permissions as $perm)<option value="{{ $perm }}" @selected(($flows[$t][$i] ?? null) === $perm)>{{ \App\Modules\Access\Services\PermissionCatalog::label($perm) }}</option>@endforeach</select>
+        </div>
     @endfor
-    <button class="btn btn-dark btn-sm">حفظ</button></form>
+    </div>
+    <div class="mt-3 text-left"><button class="btn btn-dark btn-sm">حفظ</button></div></form>
 @endforeach
 @endif
 @endsection

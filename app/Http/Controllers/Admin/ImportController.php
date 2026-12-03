@@ -88,9 +88,11 @@ class ImportController extends AdminController
             $q->whereIn('beneficiaries.id', DB::table('household_members')->join('household_addresses', 'household_addresses.household_id', '=', 'household_members.household_id')
                 ->whereNull('household_members.left_at')->whereNull('household_addresses.valid_to')->where('household_addresses.area_id', $area)->select('household_members.beneficiary_id'));
         }
-        $rows = $q->orderBy('beneficiary_number')->get()->map(fn ($b) => [$b->beneficiary_number, $b->national_id, $b->full_name, $b->phone, $b->gender, $b->date_of_birth ? substr((string) $b->date_of_birth, 0, 10) : '', $b->is_active ? '1' : '0']);
+        $addr = app(\App\Modules\Geo\Services\AddressService::class)->effectiveMap($org);
+        $rows = $q->orderBy('beneficiary_number')->get()->map(fn ($b) => [$b->beneficiary_number, $b->national_id, $b->full_name, $b->phone, $b->gender, $b->date_of_birth ? substr((string) $b->date_of_birth, 0, 10) : '', $b->is_active ? '1' : '0',
+            $addr[$b->id]['city'] ?? '', $addr[$b->id]['neighborhood'] ?? '', $addr[$b->id]['landmark'] ?? '']);
 
-        return $this->download('beneficiaries.csv', ['beneficiary_number', 'national_id', 'full_name', 'phone', 'gender', 'date_of_birth', 'is_active'], $rows);
+        return $this->download('beneficiaries.csv', ['beneficiary_number', 'national_id', 'full_name', 'phone', 'gender', 'date_of_birth', 'is_active', 'city', 'neighborhood', 'landmark'], $rows);
     }
 
     public function exportCampaign(Request $r, string $campaign)

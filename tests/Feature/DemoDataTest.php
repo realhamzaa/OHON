@@ -36,7 +36,27 @@ class DemoDataTest extends TestCase
         $this->assertSame(25, Beneficiary::count());      // 23 household members + 2 singles
         $this->assertSame(6 + 25, Entitlement::count());  // 6 household food + 25 individual bread
 
+        $this->assertSame(31, \Illuminate\Support\Facades\DB::table('distribution_assignments')->count()); // every entitlement got a center
+        $this->assertSame(1, \App\Modules\Geo\Models\Area::where('name', 'الرمال')->count());
+        $this->assertSame(1, \App\Modules\Geo\Models\Area::where('name', 'الشجاعية')->count());
+        $this->assertSame(5, \App\Modules\Core\Models\Center::count());
+        $this->assertSame(count(\App\Console\Commands\DemoData::NAMES), Beneficiary::count());
+
         $this->artisan('ohon:demo', ['email' => 'admin@example.com'])->assertFailed(); // second run changes nothing
         $this->assertSame(25, Beneficiary::count());
+    }
+
+    public function test_demo_rename_only_renames_demo_rows(): void
+    {
+        $org = Organization::create(['name' => 'a', 'slug' => 'a']);
+        $user = User::factory()->create(['email' => 'admin@example.com']);
+        $role = Role::create(['organization_id' => $org->id, 'name' => 'Admin', 'slug' => 'admin']);
+        Membership::create(['user_id' => $user->id, 'organization_id' => $org->id, 'role_id' => $role->id]);
+        $keep = \App\Modules\Core\Models\Center::create(['organization_id' => $org->id, 'name' => 'Real Center', 'code' => 'REAL']);
+        $old = \App\Modules\Core\Models\Center::create(['organization_id' => $org->id, 'name' => 'old', 'code' => 'DEMO-N']);
+
+        $this->artisan('ohon:demo-rename', ['email' => 'admin@example.com'])->assertSuccessful();
+        $this->assertSame('Real Center', $keep->fresh()->name);
+        $this->assertSame('مركز توزيع مدينة غزة', $old->fresh()->name);
     }
 }

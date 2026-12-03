@@ -17,6 +17,11 @@
         </select>
     </div>
     <x-field name="date_of_birth" type="date" label="تاريخ الميلاد" :value="$b->date_of_birth?->format('Y-m-d')" />
+    <fieldset class="rounded border border-slate-200 p-3">
+        <legend class="px-1 text-sm font-medium">العنوان الخاص (اختياري، يتقدّم على عنوان الأسرة)</legend>
+        <x-address-fields :cities="$addrOptions['cities']" :neighborhoods="$addrOptions['neighborhoods']" :centers="$centers" :city-id="$cityId" :neighborhood-id="$nbhId" :line="$b->override_address_line" uid="bn" />
+        @if ($b->exists)<p class="mt-2 text-xs text-slate-500">إذا تركت الحقول فارغة يبقى العنوان كما هو.</p>@endif
+    </fieldset>
     @if ($b->exists)
         <label class="flex items-center gap-2"><input type="checkbox" name="is_active" value="1" @checked(old('is_active', $b->is_active))> فعّال</label>
         <p class="text-sm text-slate-600">القيم القديمة تُحفظ في سجل التغييرات.</p>

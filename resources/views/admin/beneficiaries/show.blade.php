@@ -17,7 +17,7 @@
         <dt>الأسرة</dt>
         <dd>@if ($membership)<a class="text-emerald-800 underline" href="{{ route('admin.households.show', $membership->household) }}">{{ $membership->household->code }}</a>{{ $membership->is_head ? ' (رب الأسرة)' : '' }}@else بدون أسرة @endif</dd>
         <dt>العنوان الحالي</dt>
-        <dd>@if ($address){{ $areaName }} {{ $address['address_line'] }} <span class="text-slate-500">({{ $address['source'] === 'override' ? 'عنوان خاص' : 'عنوان الأسرة' }})</span>@else - @endif</dd>
+        <dd>@if ($address){{ implode(' › ', array_filter([$addrParts['city'], $addrParts['neighborhood'], $address['address_line']])) ?: $areaName }} <span class="text-slate-500">({{ $address['source'] === 'override' ? 'عنوان خاص' : 'عنوان الأسرة' }})</span>@else - @endif</dd>
     </dl>
 </div>
 <div class="rounded-lg bg-white p-6 shadow">

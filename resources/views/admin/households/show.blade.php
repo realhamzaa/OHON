@@ -37,18 +37,16 @@
 
 <div class="card">
     <h2 class="mb-2 font-bold">العنوان</h2>
-    <form method="POST" action="{{ route('admin.households.address', $h) }}" class="grid gap-2 sm:grid-cols-3">
+    <form method="POST" action="{{ route('admin.households.address', $h) }}" class="space-y-3">
         @csrf
-        <select name="area_id" class="rounded border border-slate-300 bg-white p-2">
-            <option value="">-- المنطقة --</option>
-            @foreach ($areas as $a)<option value="{{ $a->id }}">{{ $a->name }} ({{ $a->level }})</option>@endforeach
-        </select>
-        <input name="address_line" placeholder="العنوان التفصيلي" class="rounded border border-slate-300 p-2">
+        <x-address-fields :cities="$addrOptions['cities']" :neighborhoods="$addrOptions['neighborhoods']" :centers="$centers" uid="hh" />
+        @error('area_id')<p class="text-sm text-red-600">{{ $message }}</p>@enderror
+        @error('neighborhood_id')<p class="text-sm text-red-600">{{ $message }}</p>@enderror
         <button class="btn btn-dark">تغيير العنوان</button>
     </form>
     <h3 class="mt-4 text-sm font-bold">سجل العناوين</h3>
     @foreach ($addresses as $a)
-        <div class="border-t py-1 text-sm">{{ $a->area?->name }} {{ $a->address_line }}
+        <div class="border-t py-1 text-sm">{{ $addr->label($a->area_id, $a->address_line) ?: '-' }}
             <span class="text-slate-500" dir="ltr">{{ $a->valid_from->format('Y-m-d') }} → {{ $a->valid_to?->format('Y-m-d') ?? 'الآن' }}</span></div>
     @endforeach
 </div>
