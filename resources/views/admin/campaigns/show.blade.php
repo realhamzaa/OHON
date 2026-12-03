@@ -24,10 +24,13 @@
 <div class="card">
     <h2 class="mb-2 font-bold">بنود المساعدة</h2>
     @forelse ($items as $i)
+        @php($t = $allTypes[$i->aid_type_id] ?? null)
+        @php($rules = \App\Support\Labels::rules($i->eligibility_rules, $areas->pluck('name', 'id')->all()))
         <div class="border-t py-2 text-sm">
-            <b>{{ $allTypes[$i->aid_type_id]->name ?? '?' }}</b> ({{ $i->mode === 'household' ? 'للأسرة' : 'للفرد' }}):
-            {{ $i->base_quantity }} + {{ $i->per_member_quantity }} لكل فرد
-            @if ($i->eligibility_rules)<div class="text-slate-600">شروط: {{ json_encode($i->eligibility_rules, JSON_UNESCAPED_UNICODE) }}</div>@endif
+            <b>{{ $t->name ?? 'نوع محذوف' }}</b>
+            <span class="text-slate-500">({{ $i->mode === 'household' ? 'تُحسب للأسرة' : 'تُحسب لكل فرد' }})</span>
+            <div>الكمية: {{ \App\Support\Labels::qty($i->base_quantity) }} {{ $t->unit ?? '' }}@if ((float) $i->per_member_quantity > 0) + {{ \App\Support\Labels::qty($i->per_member_quantity) }} {{ $t->unit ?? '' }} لكل فرد في الأسرة@endif</div>
+            @if ($rules)<div class="mt-1 flex flex-wrap gap-1">@foreach ($rules as $rl)<span class="rounded-full bg-slate-100 px-2 py-0.5 text-xs text-slate-700">{{ $rl }}</span>@endforeach</div>@else<div class="text-xs text-slate-500">بدون شروط: كل المستفيدين</div>@endif
         </div>
     @empty <p class="text-sm text-slate-500">لا توجد بنود بعد.</p> @endforelse
 
@@ -60,8 +63,10 @@
 
 <div class="card">
     <h2 class="mb-2 font-bold">الاستحقاقات والتوزيع على المراكز</h2>
-    <p class="text-sm">عدد الاستحقاقات: {{ $entitlementCount }} @foreach ($byStatus as $s => $n) · {{ $s }}: {{ $n }} @endforeach</p>
-    <p class="text-sm">الموزّعة على مراكز: {{ $assigned }} @foreach ($perCenter as $cid => $n) · {{ $centers[$cid]->name ?? '?' }}: {{ $n }} @endforeach</p>
+    <p class="text-sm">عدد الاستحقاقات: <b>{{ $entitlementCount }}</b></p>
+    @if ($byStatus->isNotEmpty())<div class="mt-1 flex flex-wrap gap-1">@foreach ($byStatus as $s => $n)<span class="rounded-full bg-slate-100 px-2 py-0.5 text-xs">{{ \App\Support\Labels::get(\App\Support\Labels::ENTITLEMENT, $s) }}: {{ $n }}</span>@endforeach</div>@endif
+    <p class="mt-2 text-sm">تم توزيع <b>{{ $assigned }}</b> من <b>{{ $entitlementCount }}</b> استحقاق على المراكز@if ($entitlementCount > $assigned) <span class="text-amber-800">(الباقي بلا مركز)</span>@endif</p>
+    @if ($perCenter->isNotEmpty())<ul class="mt-1 list-disc ps-5 text-sm">@foreach ($perCenter as $cid => $n)<li>{{ $centers[$cid]->name ?? 'مركز محذوف' }}: {{ $n }}</li>@endforeach</ul>@endif
     <div class="mt-3 flex flex-wrap gap-2">
         @if ($c->status === 'preparing')
             <form method="POST" action="{{ route('admin.campaigns.entitlements', $c) }}">@csrf<button class="rounded bg-slate-800 px-3 py-2 text-white">توليد الاستحقاقات</button></form>

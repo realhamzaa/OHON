@@ -42,7 +42,7 @@ class ReportService
             $s = DB::table('entitlements')->where('campaign_id', $c->id)->selectRaw('status, count(*) as n')->groupBy('status')->pluck('n', 'status');
             $total = $s->sum();
             $done = (int) ($s['complete'] ?? 0);
-            $rows[] = [$c->code, $c->name, $c->status, $total, $done, (int) ($s['partial'] ?? 0), (int) ($s['open'] ?? 0), (int) ($s['closed'] ?? 0), $total ? round($done * 100 / $total) . '%' : '-'];
+            $rows[] = [$c->code, $c->name, \App\Support\Labels::get(\App\Support\Labels::CAMPAIGN, $c->status), $total, $done, (int) ($s['partial'] ?? 0), (int) ($s['open'] ?? 0), (int) ($s['closed'] ?? 0), $total ? round($done * 100 / $total) . '%' : '-'];
         }
 
         return ['title' => 'أداء الحملات', 'columns' => ['الرمز', 'الحملة', 'الحالة', 'الاستحقاقات', 'مكتمل', 'جزئي', 'مفتوح', 'مغلق', 'نسبة الإنجاز'], 'rows' => $rows];
@@ -107,7 +107,7 @@ class ReportService
         $rows = DB::table('stock_batches')->join('stock_items', 'stock_items.id', '=', 'stock_batches.stock_item_id')->join('warehouses', 'warehouses.id', '=', 'stock_batches.warehouse_id')
             ->where('stock_batches.organization_id', $org)->where('stock_batches.quantity', '>', 0)->orderBy('warehouses.name')->orderBy('stock_items.name')->orderBy('stock_batches.expires_on')
             ->get(['warehouses.name as w', 'stock_items.name as i', 'stock_batches.batch_no as b', 'stock_batches.expires_on as e', 'stock_batches.quantity as q', 'stock_batches.status as s'])
-            ->map(fn ($r) => [$r->w, $r->i, $r->b, $r->e ? substr((string) $r->e, 0, 10) : '-', $r->q, $r->s])->all();
+            ->map(fn ($r) => [$r->w, $r->i, $r->b, $r->e ? substr((string) $r->e, 0, 10) : '-', \App\Support\Labels::qty($r->q), \App\Support\Labels::get(\App\Support\Labels::BATCH, $r->s)])->all();
 
         return ['title' => 'المخزون الحالي', 'columns' => ['المستودع', 'الصنف', 'الدفعة', 'الانتهاء', 'الكمية', 'الحالة'], 'rows' => $rows];
     }
@@ -124,7 +124,7 @@ class ReportService
         }
         $rows = $q->orderByDesc('stock_movements.created_at')->limit(1000)
             ->get(['stock_movements.created_at as at', 'warehouses.name as w', 'stock_items.name as i', 'stock_batches.batch_no as b', 'stock_movements.type as t', 'stock_movements.quantity as q', 'stock_movements.reason as r'])
-            ->map(fn ($r) => [substr((string) $r->at, 0, 16), $r->w, $r->i, $r->b, $r->t, $r->q, $r->r])->all();
+            ->map(fn ($r) => [substr((string) $r->at, 0, 16), $r->w, $r->i, $r->b, \App\Support\Labels::get(\App\Support\Labels::MOVEMENT, $r->t), \App\Support\Labels::qty($r->q), $r->r])->all();
 
         return ['title' => 'حركات المخزون', 'columns' => ['التاريخ', 'المستودع', 'الصنف', 'الدفعة', 'النوع', 'الكمية', 'السبب'], 'rows' => $rows];
     }
@@ -132,7 +132,7 @@ class ReportService
     private function imports(string $org): array
     {
         $rows = DB::table('import_batches')->where('organization_id', $org)->orderByDesc('created_at')->limit(500)->get()
-            ->map(fn ($r) => [substr((string) $r->created_at, 0, 16), $r->file_name, $r->type, $r->status, $r->created_by, $r->counts])->all();
+            ->map(fn ($r) => [substr((string) $r->created_at, 0, 16), $r->file_name, \App\Support\Labels::get(\App\Support\Labels::IMPORT_TYPE, $r->type), \App\Support\Labels::get(\App\Support\Labels::IMPORT_STATUS, $r->status), $r->created_by, $r->counts])->all();
 
         return ['title' => 'تقرير الاستيراد', 'columns' => ['التاريخ', 'الملف', 'النوع', 'الحالة', 'المستخدم', 'النتائج'], 'rows' => $rows];
     }
@@ -163,7 +163,7 @@ class ReportService
             ]];
         }
         if ($can('campaigns.view')) {
-            $w['campaigns'] = ['title' => 'الحملات', 'data' => DB::table('campaigns')->where('organization_id', $org)->whereNull('deleted_at')->selectRaw('status, count(*) as n')->groupBy('status')->pluck('n', 'status')->all()];
+            $w['campaigns'] = ['title' => 'الحملات', 'data' => DB::table('campaigns')->where('organization_id', $org)->whereNull('deleted_at')->selectRaw('status, count(*) as n')->groupBy('status')->pluck('n', 'status')->mapWithKeys(fn ($n, $s) => [\App\Support\Labels::get(\App\Support\Labels::CAMPAIGN, $s) => $n])->all()];
             $w['progress'] = ['title' => 'تقدّم التوزيع (الحملات النشطة)', 'rows' => DB::table('campaigns')->where('organization_id', $org)->where('status', 'active')->get()->map(function ($c) {
                 $s = DB::table('entitlements')->where('campaign_id', $c->id)->selectRaw('status, count(*) as n')->groupBy('status')->pluck('n', 'status');
 

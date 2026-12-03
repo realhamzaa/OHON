@@ -15,7 +15,7 @@
 </div>
 <h2 class="mb-2 font-bold">السجل</h2>
 @forelse ($batches as $b)
-    <a href="{{ route('admin.imports.show', $b->id) }}" class="mb-1 block rounded bg-white p-2 shadow hover:bg-slate-50">{{ $b->file_name }} · {{ ['beneficiaries' => 'مستفيدون', 'list' => 'قائمة'][$b->type] }} · {{ ['preview' => 'معاينة', 'confirmed' => 'منفّذ', 'cancelled' => 'ملغى'][$b->status] }} · {{ substr((string) $b->created_at, 0, 16) }}</a>
+    <a href="{{ route('admin.imports.show', $b->id) }}" class="mb-1 block rounded bg-white p-2 shadow hover:bg-slate-50">{{ $b->file_name }} · {{ \App\Support\Labels::get(\App\Support\Labels::IMPORT_TYPE, $b->type) }} · {{ ['preview' => 'معاينة', 'confirmed' => 'منفّذ', 'cancelled' => 'ملغى'][$b->status] }} · {{ substr((string) $b->created_at, 0, 16) }}</a>
 @empty
     <p class="empty">لا توجد عمليات استيراد.</p>
 @endforelse

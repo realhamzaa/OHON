@@ -24,7 +24,7 @@
     <h2 class="mb-2 font-bold">سجل التغييرات (القيم السابقة)</h2>
     @forelse ($histories as $h)
         <div class="border-t py-2 text-sm"><div class="text-slate-500" dir="ltr">{{ $h->created_at }}</div>
-            @foreach ($h->old_values as $k => $v)<div>{{ $k }}: {{ is_bool($v) ? ($v ? 'نعم' : 'لا') : $v }}</div>@endforeach</div>
+            @foreach ($h->old_values as $k => $v)<div>{{ \App\Support\Labels::FIELDS[$k] ?? $k }} (القيمة السابقة): {{ \App\Support\Labels::value($k, $v) }}</div>@endforeach</div>
     @empty <p class="text-sm text-slate-500">لا توجد تغييرات.</p> @endforelse
 </div>
 </div>
