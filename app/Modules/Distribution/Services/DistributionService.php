@@ -94,6 +94,8 @@ class DistributionService
                 'recipient_national_id' => $nid, 'is_proxy' => $proxy, 'request_key' => $requestKey,
             ]);
             $this->entitlements->recordDelivery($e, $quantities, $actor, $centerId, $receipt->id);
+            // Takes stock (FEFO) when the center has a warehouse and the aid type is linked to a stock item.
+            app(\App\Modules\Inventory\Services\InventoryService::class)->consumeForDelivery($e->organization_id, $c->id, $centerId, $quantities, $receipt->id, $actor);
 
             return $receipt;
         });

@@ -7,7 +7,7 @@
     <div class="flex items-start justify-between gap-2">
         <div><h1 class="text-2xl font-bold">{{ $b->full_name }}</h1>
             <div class="text-slate-600" dir="ltr">{{ $b->national_id }} · {{ $b->beneficiary_number }}</div></div>
-        <a href="{{ route('admin.beneficiaries.edit', $b) }}" class="rounded bg-slate-800 px-3 py-1 text-white">تعديل</a>
+        <a href="{{ route('admin.beneficiaries.edit', $b) }}" class="btn btn-dark btn-sm">تعديل</a>
     </div>
     <dl class="mt-4 grid grid-cols-2 gap-2 text-sm">
         <dt>الهاتف</dt><dd dir="ltr">{{ $b->phone ?: '-' }}</dd>

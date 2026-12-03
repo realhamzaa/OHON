@@ -12,5 +12,6 @@ class PermissionCatalog
         'users.manage',
         'beneficiaries.view', 'beneficiaries.manage', 'households.manage', 'geo.manage',
         'campaigns.view', 'campaigns.manage',
+        'inventory.view', 'inventory.manage', 'approvals.decide', 'approvals.self_approve', 'imports.manage', 'lists.manage', 'reports.view',
     ];
 }

@@ -4,13 +4,13 @@
 @section('content')
 <div class="mb-4 flex flex-wrap items-center justify-between gap-2">
     <h1 class="text-xl font-bold">المستفيدون</h1>
-    <a href="{{ route('admin.beneficiaries.create') }}" class="rounded bg-emerald-700 px-4 py-2 text-white">إضافة مستفيد</a>
+    <a href="{{ route('admin.beneficiaries.create') }}" class="btn btn-primary">إضافة مستفيد</a>
 </div>
 <form method="GET" class="mb-4 flex gap-2">
     <input name="q" value="{{ $q }}" placeholder="بحث بالاسم أو رقم الهوية أو الرقم الداخلي" class="min-w-0 flex-1 rounded border border-slate-300 p-2">
     <button class="rounded bg-slate-800 px-4 text-white">بحث</button>
 </form>
-<div class="overflow-x-auto rounded-lg bg-white shadow">
+<div class="overflow-x-auto card !p-0">
 <table class="w-full text-right text-sm">
     <thead class="bg-slate-50"><tr><th class="p-2">الرقم</th><th class="p-2">الاسم</th><th class="p-2">رقم الهوية</th><th class="p-2">الهاتف</th><th class="p-2">الحالة</th></tr></thead>
     <tbody>

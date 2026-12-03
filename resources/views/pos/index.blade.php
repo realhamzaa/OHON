@@ -5,10 +5,10 @@
 
 <div id="banner" class="mb-3 hidden rounded-lg p-4 text-lg font-semibold" role="status" aria-live="polite"></div>
 
-<section id="search" class="space-y-3 rounded-lg bg-white p-4 shadow">
+<section id="search" class="space-y-3 card">
     <div class="grid grid-cols-2 gap-2" role="tablist">
-        <button type="button" id="tab-manual" class="rounded p-3 font-semibold">رقم الهوية</button>
-        <button type="button" id="tab-qr" class="rounded p-3 font-semibold">مسح QR</button>
+        <button type="button" id="tab-manual" class="btn btn-light">رقم الهوية</button>
+        <button type="button" id="tab-qr" class="btn btn-light">مسح QR</button>
     </div>
 
     <div id="pane-manual">
@@ -16,7 +16,7 @@
         <div class="flex gap-2">
             <input id="nid" inputmode="numeric" autocomplete="off" dir="ltr"
                    class="min-w-0 flex-1 rounded border border-slate-300 p-4 text-xl">
-            <button type="button" id="go" class="rounded bg-emerald-700 px-6 text-lg font-semibold text-white">بحث</button>
+            <button type="button" id="go" class="btn btn-primary px-6 text-lg">بحث</button>
         </div>
     </div>
 
@@ -68,8 +68,8 @@
         localStorage.setItem('ohon.pos.method', m);
         $('pane-manual').classList.toggle('hidden', m !== 'manual');
         $('pane-qr').classList.toggle('hidden', m !== 'qr');
-        $('tab-manual').className = 'rounded p-3 font-semibold ' + (m === 'manual' ? 'bg-slate-900 text-white' : 'bg-slate-200');
-        $('tab-qr').className = 'rounded p-3 font-semibold ' + (m === 'qr' ? 'bg-slate-900 text-white' : 'bg-slate-200');
+        $('tab-manual').className = 'btn ' + (m === 'manual' ? 'btn-dark' : 'btn-light');
+        $('tab-qr').className = 'btn ' + (m === 'qr' ? 'btn-dark' : 'btn-light');
         if (m === 'qr') startScan(); else { stopScan(); nid.focus(); }
     }
 
@@ -125,7 +125,7 @@
 
     function render(data) {
         const b = data.beneficiary;
-        let html = '<div class="rounded-lg bg-white p-4 shadow"><div class="text-2xl font-bold">' + esc(b.name) + '</div>'
+        let html = '<div class="card"><div class="text-2xl font-bold">' + esc(b.name) + '</div>'
             + '<div class="text-slate-600" dir="ltr">' + esc(b.national_id) + ' · ' + esc(b.number) + '</div>'
             + (data.is_household_head ? '<div class="mt-1 text-sm">رب الأسرة</div>' : '')
             + (b.active ? '' : '<div class="mt-1 font-semibold text-red-700">غير فعّال</div>') + '</div>';
@@ -134,7 +134,7 @@
             html += '<div class="rounded-lg bg-amber-100 p-4 font-semibold">لا يوجد استحقاق في هذه الحملة.</div>';
         }
         data.entitlements.forEach((e, i) => {
-            html += '<form class="space-y-3 rounded-lg bg-white p-4 shadow" data-ent="' + esc(e.entitlement_id) + '" data-key="' + uuid() + '">';
+            html += '<form class="space-y-3 card" data-ent="' + esc(e.entitlement_id) + '" data-key="' + uuid() + '">';
             if (!e.at_this_center) html += '<div class="rounded bg-red-100 p-3 font-semibold text-red-800">مسجّل لمركز توزيع آخر.</div>';
             if (e.status === 'complete' || e.status === 'closed') html += '<div class="rounded bg-slate-200 p-3 font-semibold">الحالة: ' + (e.status === 'complete' ? 'مكتمل' : 'مغلق') + '</div>';
             e.items.forEach((it) => {
@@ -146,7 +146,7 @@
             html += '<label class="flex items-center gap-2"><input type="checkbox" class="proxy h-5 w-5"> المستلم شخص آخر</label>'
                 + '<div class="proxy-box hidden space-y-2"><input class="rname w-full rounded border border-slate-300 p-3" placeholder="اسم المستلم">'
                 + '<input class="rnid w-full rounded border border-slate-300 p-3" placeholder="رقم هوية المستلم" inputmode="numeric" dir="ltr"></div>'
-                + '<button type="submit" class="w-full rounded bg-emerald-700 p-4 text-xl font-bold text-white disabled:opacity-50">تأكيد التسليم</button></form>';
+                + '<button type="submit" class="btn btn-primary w-full !py-4 text-xl">تأكيد التسليم</button></form>';
         });
         result.innerHTML = html;
         result.classList.remove('hidden');

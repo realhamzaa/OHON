@@ -21,6 +21,6 @@
         <label class="flex items-center gap-2"><input type="checkbox" name="is_active" value="1" @checked(old('is_active', $b->is_active))> فعّال</label>
         <p class="text-sm text-slate-600">القيم القديمة تُحفظ في سجل التغييرات.</p>
     @endif
-    <button class="rounded bg-emerald-700 px-6 py-2 font-semibold text-white">حفظ</button>
+    <button class="btn btn-primary px-6">حفظ</button>
 </form>
 @endsection

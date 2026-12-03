@@ -30,8 +30,55 @@ use App\Http\Controllers\Admin\CampaignController;
 use App\Http\Controllers\Admin\GeoController;
 use App\Http\Controllers\Admin\UserController;
 use App\Http\Controllers\Admin\HouseholdController;
+use App\Http\Controllers\Admin\ApprovalController;
+use App\Http\Controllers\Admin\DashboardController;
+use App\Http\Controllers\Admin\ImportController;
+use App\Http\Controllers\Admin\InventoryController;
+use App\Http\Controllers\Admin\ListController;
 
 Route::middleware(['auth', 'ohon.ready'])->prefix('admin')->name('admin.')->group(function () {
+    Route::get('/', [DashboardController::class, 'index'])->name('dashboard');
+    Route::post('dashboard/widgets', [DashboardController::class, 'widgets'])->name('dashboard.widgets');
+    Route::get('notifications', [DashboardController::class, 'notifications'])->name('notifications');
+    Route::post('notifications/read-all', [DashboardController::class, 'readAll'])->name('notifications.read');
+    Route::get('reports', [DashboardController::class, 'reportsIndex'])->name('reports.index');
+    Route::get('reports/{key}', [DashboardController::class, 'report'])->name('reports.show');
+
+    Route::get('inventory', [InventoryController::class, 'index'])->name('inventory.index');
+    Route::get('inventory/movements', [InventoryController::class, 'movements'])->name('inventory.movements');
+    Route::post('inventory/warehouses', [InventoryController::class, 'storeWarehouse'])->name('inventory.warehouses');
+    Route::post('inventory/warehouses/users', [InventoryController::class, 'assignUser'])->name('inventory.warehouse.users');
+    Route::post('inventory/items', [InventoryController::class, 'storeItem'])->name('inventory.items');
+    Route::post('inventory/receive', [InventoryController::class, 'receive'])->name('inventory.receive');
+    Route::post('inventory/issue', [InventoryController::class, 'issue'])->name('inventory.issue');
+    Route::post('inventory/transfer', [InventoryController::class, 'transfer'])->name('inventory.transfer');
+    Route::post('inventory/adjust', [InventoryController::class, 'adjust'])->name('inventory.adjust');
+    Route::post('inventory/write-off', [InventoryController::class, 'writeOff'])->name('inventory.writeoff');
+    Route::post('inventory/reserve', [InventoryController::class, 'reserve'])->name('inventory.reserve');
+    Route::post('inventory/reservations/{reservation}/release', [InventoryController::class, 'release'])->name('inventory.release');
+
+    Route::get('approvals', [ApprovalController::class, 'index'])->name('approvals.index');
+    Route::post('approvals/flows', [ApprovalController::class, 'configure'])->name('approvals.flows');
+    Route::post('approvals/{approval}/decide', [ApprovalController::class, 'decide'])->name('approvals.decide');
+
+    Route::get('imports', [ImportController::class, 'index'])->name('imports.index');
+    Route::get('imports/template', [ImportController::class, 'template'])->name('imports.template');
+    Route::post('imports', [ImportController::class, 'upload'])->name('imports.upload');
+    Route::get('imports/{batch}', [ImportController::class, 'show'])->name('imports.show');
+    Route::post('imports/{batch}/confirm', [ImportController::class, 'confirm'])->name('imports.confirm');
+    Route::post('imports/{batch}/cancel', [ImportController::class, 'cancel'])->name('imports.cancel');
+    Route::get('imports/{batch}/errors', [ImportController::class, 'errors'])->name('imports.errors');
+    Route::get('export/beneficiaries', [ImportController::class, 'exportBeneficiaries'])->name('export.beneficiaries');
+    Route::get('export/campaign/{campaign}', [ImportController::class, 'exportCampaign'])->name('export.campaign');
+
+    Route::get('lists', [ListController::class, 'index'])->name('lists.index');
+    Route::post('lists', [ListController::class, 'store'])->name('lists.store');
+    Route::get('lists/versions/{version}', [ListController::class, 'show'])->name('lists.show');
+    Route::post('lists/versions/{version}/new', [ListController::class, 'newVersion'])->name('lists.new');
+    Route::post('lists/versions/{version}/members', [ListController::class, 'addMember'])->name('lists.members.add');
+    Route::delete('lists/versions/{version}/members/{beneficiary}', [ListController::class, 'removeMember'])->name('lists.members.remove');
+    Route::post('lists/versions/{version}/submit', [ListController::class, 'submit'])->name('lists.submit');
+
     Route::get('beneficiaries', [BeneficiaryController::class, 'index'])->name('beneficiaries.index');
     Route::get('beneficiaries/create', [BeneficiaryController::class, 'create'])->name('beneficiaries.create');
     Route::post('beneficiaries', [BeneficiaryController::class, 'store'])->name('beneficiaries.store');

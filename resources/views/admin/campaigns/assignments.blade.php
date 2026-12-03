@@ -13,7 +13,7 @@
 </form>
 <div class="space-y-2">
 @forelse ($list as $row)
-    <div class="rounded-lg bg-white p-3 shadow">
+    <div class="card !p-3">
         <div class="flex flex-wrap items-center justify-between gap-2">
             <div><b>{{ $row['label'] }}</b> <span class="rounded bg-slate-100 px-2 text-sm">{{ $statusAr[$row['e']->status] ?? $row['e']->status }}</span></div>
             <div class="text-sm">المركز: {{ $centers->firstWhere('id', $row['a']->center_id)->name ?? '?' }} {{ $row['a']->source === 'manual' ? '(يدوي)' : '' }}</div>
@@ -23,7 +23,7 @@
             @csrf
             <select name="center_id" class="rounded border border-slate-300 bg-white p-1">@foreach ($centers as $ce)<option value="{{ $ce->id }}">{{ $ce->name }}</option>@endforeach</select>
             <input name="reason" placeholder="سبب النقل" class="rounded border border-slate-300 p-1">
-            <button class="rounded bg-slate-200 px-2 py-1">نقل إلى مركز</button>
+            <button class="btn btn-light btn-sm">نقل إلى مركز</button>
         </form>
         @endif
         @if (in_array($row['e']->status, ['open', 'partial']))
