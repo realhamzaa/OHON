@@ -6,6 +6,11 @@
     <h1 class="text-xl font-bold">{{ $rep['title'] }}</h1>
     <div class="flex gap-2">
         <a class="btn btn-light btn-sm" href="{{ route('admin.reports.show', ['key' => $key] + request()->query() + ['format' => 'csv']) }}">تنزيل CSV</a>
+        @if ($canDoc ?? false)
+        <form method="POST" action="{{ route('admin.documents.report') }}" class="inline" onsubmit="return confirm('إصدار وثيقة رسمية برقم وبصمة من هذا التقرير؟')">@csrf<input type="hidden" name="key" value="{{ $key }}">
+            @foreach ($filters as $fk => $fv)@if ($fv !== null && $fv !== '')<input type="hidden" name="{{ $fk }}" value="{{ $fv }}">@endif @endforeach
+            <button class="btn btn-primary btn-sm">إصدار وثيقة رسمية</button></form>
+        @endif
         <button onclick="window.print()" class="rounded bg-slate-800 px-3 py-1 text-sm text-white">طباعة / PDF</button>
     </div>
 </div>

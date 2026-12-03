@@ -4,8 +4,8 @@
         ['title' => 'المستفيدون', 'match' => ['admin.beneficiaries.*', 'admin.households.*'], 'links' => [['admin.beneficiaries.index', 'المستفيدون'], ['admin.households.index', 'الأسر']]],
         ['title' => 'الحملات', 'match' => ['admin.campaigns.*', 'admin.lists.*', 'admin.approvals.*'], 'links' => [['admin.campaigns.index', 'الحملات'], ['admin.lists.index', 'القوائم المحفوظة'], ['admin.approvals.index', 'الموافقات']]],
         ['title' => 'المخزون', 'match' => ['admin.inventory.*'], 'links' => [['admin.inventory.index', 'المخزون'], ['admin.inventory.movements', 'سجل الحركات']]],
-        ['title' => 'البيانات', 'match' => ['admin.imports.*', 'admin.reports.*'], 'links' => [['admin.imports.index', 'الاستيراد والتصدير'], ['admin.reports.index', 'التقارير']]],
-        ['title' => 'الإدارة', 'match' => ['admin.geo.*', 'admin.users.*'], 'links' => [['admin.geo.index', 'المراكز والمناطق'], ['admin.users.index', 'الموظفون']]],
+        ['title' => 'البيانات', 'match' => ['admin.imports.*', 'admin.reports.*', 'admin.documents.*'], 'links' => [['admin.imports.index', 'الاستيراد والتصدير'], ['admin.reports.index', 'التقارير'], ['admin.documents.index', 'الوثائق الرسمية']]],
+        ['title' => 'الإدارة', 'match' => ['admin.geo.*', 'admin.users.*', 'admin.portal.*', 'admin.backups.*'], 'links' => [['admin.geo.index', 'المراكز والمناطق'], ['admin.users.index', 'الموظفون'], ['admin.portal.index', 'طلبات البوابة'], ['admin.backups.index', 'النسخ الاحتياطي']]],
     ];
 @endphp
 <a href="{{ route('admin.dashboard') }}" class="rounded-lg px-3 py-2 text-sm font-semibold hover:bg-white/10 {{ request()->routeIs('admin.dashboard') ? 'bg-white/15' : '' }}">الرئيسية</a>

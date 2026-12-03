@@ -50,7 +50,7 @@ class DashboardController extends AdminController
             return response(Csv::build($rep['columns'], $rep['rows']), 200, ['Content-Type' => 'text/csv; charset=UTF-8', 'Content-Disposition' => 'attachment; filename="report-' . $key . '.csv"']);
         }
 
-        return view('admin.reports.show', ['key' => $key, 'rep' => $rep, 'filters' => $filters,
+        return view('admin.reports.show', ['canDoc' => app(AccessService::class)->can($r->user(), $org, 'documents.manage'), 'key' => $key, 'rep' => $rep, 'filters' => $filters,
             'campaigns' => DB::table('campaigns')->where('organization_id', $org)->whereNull('deleted_at')->orderBy('name')->get()]);
     }
 

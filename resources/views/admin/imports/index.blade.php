@@ -6,7 +6,7 @@
 <form method="POST" action="{{ route('admin.imports.upload') }}" enctype="multipart/form-data" class="mb-6 space-y-2 card">@csrf
     <select name="type" class="w-full rounded border border-slate-300 bg-white p-2"><option value="beneficiaries">استيراد مستفيدين</option><option value="list">استيراد قائمة محفوظة (أرقام هوية)</option></select>
     <input type="file" name="file" accept=".csv,text/csv" class="w-full rounded border p-2">
-    <p class="text-sm text-slate-600">الملف بصيغة CSV. في Excel: حفظ باسم ← «CSV UTF-8». <a class="text-emerald-700 underline" href="{{ route('admin.imports.template') }}">تنزيل القالب</a>. اكتب رقم الهوية كنص حتى لا يحذف Excel الأصفار.</p>
+    <p class="text-sm text-slate-600">الملف بصيغة CSV. في Excel: حفظ باسم ← «CSV UTF-8». <a class="text-emerald-700 underline" href="{{ route('admin.imports.template') }}">تنزيل القالب</a>. اكتب رقم الهوية كنص حتى لا يحذف Excel الأصفار. أعمدة العنوان الاختيارية (city, neighborhood, landmark) تُستخدم للمستفيدين الجدد فقط، وأسماء المدينة والحي يجب أن تطابق المناطق المسجّلة.</p>
     <button class="btn btn-primary">رفع ومعاينة</button>
 </form>
 <div class="mb-6 flex flex-wrap gap-2">

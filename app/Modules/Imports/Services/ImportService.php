@@ -20,14 +20,14 @@ use Illuminate\Validation\ValidationException;
  */
 class ImportService
 {
-    public const HEADERS = ['national_id', 'full_name', 'phone', 'gender', 'date_of_birth'];
+    public const HEADERS = ['national_id', 'full_name', 'phone', 'gender', 'date_of_birth', 'city', 'neighborhood', 'landmark'];
     public const FIELDS = ['full_name', 'phone', 'gender', 'date_of_birth'];
 
     public function __construct(private AccessService $access = new AccessService()) {}
 
     public function template(): string
     {
-        return Csv::build(self::HEADERS, [['1234567890', 'اسم المستفيد', '0590000000', 'male', '1990-01-31']]);
+        return Csv::build(self::HEADERS, [['1234567890', 'اسم المستفيد', '0590000000', 'male', '1990-01-31', 'غزة', 'الرمال', 'بجوار مسجد ...']]);
     }
 
     private function fail(string $f, string $m): never
@@ -87,6 +87,9 @@ class ImportService
         foreach (self::FIELDS as $f) {
             $data[$f] = trim((string) ($row[$f] ?? ''));
         }
+        foreach (['city', 'neighborhood', 'landmark'] as $f) {
+            $data[$f] = trim((string) ($row[$f] ?? ''));
+        }
         $g = ['ذكر' => 'male', 'انثى' => 'female', 'أنثى' => 'female'];
         $data['gender'] = $g[$data['gender']] ?? strtolower($data['gender']);
 
@@ -125,6 +128,13 @@ class ImportService
             }
         }
         if (! $existing) {
+            // Address columns are optional and used for NEW beneficiaries only (stored as their own address).
+            [$area, $err] = app(\App\Modules\Geo\Services\AddressService::class)->resolveByNames($org, $data['city'], $data['neighborhood']);
+            if ($err) {
+                return ['invalid', null, $err, $data];
+            }
+            $data['area_id'] = $area?->id ?? '';
+
             return ['new', null, null, $data];
         }
         if ($existing->trashed()) {
@@ -162,7 +172,10 @@ class ImportService
                 foreach ($rows as $r) {
                     $d = json_decode($r->data, true);
                     if ($r->status === 'new') {
-                        $svc->create($org, array_filter($d, fn ($v) => $v !== ''), $actor);
+                        $nb = $svc->create($org, array_filter($d, fn ($v) => $v !== ''), $actor);
+                        if (($d['area_id'] ?? '') !== '' || ($d['landmark'] ?? '') !== '') {
+                            app(\App\Modules\Beneficiaries\Services\HouseholdService::class)->setOverride($nb, ($d['area_id'] ?? '') !== '' ? \App\Modules\Geo\Models\Area::where('organization_id', $org)->find($d['area_id']) : null, ($d['landmark'] ?? '') !== '' ? $d['landmark'] : null);
+                        }
                         DB::table('import_rows')->where('id', $r->id)->update(['result' => 'created']);
                         $res['created']++;
                     } elseif ($r->status === 'exists_diff' && in_array($r->id, $updateRowIds, true)) {

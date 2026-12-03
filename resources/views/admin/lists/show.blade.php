@@ -5,6 +5,7 @@
 <p class="mb-3 text-sm text-slate-600">{{ ['draft' => 'مسودة (قابلة للتعديل)', 'pending' => 'بانتظار الموافقة', 'approved' => 'معتمدة (لا تتغير)'][$v->status] }} · {{ $v->original_file_name }}</p>
 <div class="mb-3 flex flex-wrap gap-2">
     @if ($v->status === 'draft')<form method="POST" action="{{ route('admin.lists.submit', $v->id) }}">@csrf<button class="btn btn-primary btn-sm">إرسال للموافقة</button></form>@endif
+    @if ($canDoc ?? false)<form method="POST" action="{{ route('admin.documents.list', $v->id) }}" onsubmit="return confirm('إصدار وثيقة رسمية لهذه النسخة؟')">@csrf<button class="btn btn-light btn-sm">إصدار وثيقة رسمية</button></form>@endif
     <form method="POST" action="{{ route('admin.lists.new', $v->id) }}">@csrf<button class="btn btn-dark btn-sm">نسخة جديدة للتعديل</button></form>
     @foreach ($others as $o)<a class="btn btn-light btn-sm" href="{{ route('admin.lists.show', $v->id) }}?with={{ $o->id }}">قارن مع نسخة {{ $o->version_no }}</a>@endforeach
 </div>

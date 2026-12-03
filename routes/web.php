@@ -35,6 +35,11 @@ use App\Http\Controllers\Admin\DashboardController;
 use App\Http\Controllers\Admin\ImportController;
 use App\Http\Controllers\Admin\InventoryController;
 use App\Http\Controllers\Admin\ListController;
+use App\Http\Controllers\Admin\DocumentController;
+use App\Http\Controllers\Admin\BackupController;
+use App\Http\Controllers\Admin\PortalRequestController;
+use App\Http\Controllers\Portal\PortalController;
+use App\Http\Controllers\VerifyController;
 
 Route::middleware(['auth', 'ohon.ready'])->prefix('admin')->name('admin.')->group(function () {
     Route::get('/', [DashboardController::class, 'index'])->name('dashboard');
@@ -120,4 +125,39 @@ Route::middleware(['auth', 'ohon.ready'])->prefix('admin')->name('admin.')->grou
     Route::post('users/{user}/sessions/terminate', [UserController::class, 'terminateSessions'])->name('users.sessions.terminate');
     Route::delete('users/{user}/sessions/{session}', [UserController::class, 'terminateSession'])->name('users.session.terminate');
     Route::post('users/{user}/password', [UserController::class, 'resetPassword'])->name('users.password');
+    Route::get('documents', [DocumentController::class, 'index'])->name('documents.index');
+    Route::post('documents/report', [DocumentController::class, 'issueReport'])->name('documents.report');
+    Route::post('documents/event', [DocumentController::class, 'issueEvent'])->name('documents.event');
+    Route::post('documents/list/{version}', [DocumentController::class, 'issueList'])->name('documents.list');
+    Route::post('documents/delivery/{receipt}', [DocumentController::class, 'issueDelivery'])->name('documents.delivery');
+    Route::get('documents/{document}', [DocumentController::class, 'show'])->name('documents.show');
+    Route::get('documents/{document}/download', [DocumentController::class, 'download'])->name('documents.download');
+    Route::post('documents/{document}/cancel', [DocumentController::class, 'cancel'])->name('documents.cancel');
+    Route::post('documents/{document}/replace', [DocumentController::class, 'replace'])->name('documents.replace');
+
+    Route::get('backups', [BackupController::class, 'index'])->name('backups.index');
+    Route::post('backups', [BackupController::class, 'run'])->name('backups.run');
+    Route::post('backups/upload', [BackupController::class, 'upload'])->name('backups.upload');
+    Route::post('backups/{backup}/verify', [BackupController::class, 'verify'])->name('backups.verify');
+    Route::get('backups/{backup}/download', [BackupController::class, 'download'])->name('backups.download');
+    Route::get('backups/{backup}/restore', [BackupController::class, 'restoreForm'])->name('backups.restore');
+    Route::post('backups/{backup}/restore', [BackupController::class, 'restore'])->name('backups.restore.do');
+
+    Route::get('portal-requests', [PortalRequestController::class, 'index'])->name('portal.index');
+    Route::get('portal-requests/{request}', [PortalRequestController::class, 'show'])->name('portal.show');
+    Route::post('portal-requests/{request}/approve', [PortalRequestController::class, 'approve'])->name('portal.approve');
+    Route::post('portal-requests/{request}/reject', [PortalRequestController::class, 'reject'])->name('portal.reject');
+});
+
+// Public: document verification (no personal data) and the beneficiary portal (off unless OHON_PORTAL_MODE is set).
+Route::match(['get', 'post'], '/verify/{number}', [VerifyController::class, 'show'])->middleware('throttle:60,1')->name('documents.verify');
+
+Route::middleware('portal')->prefix('portal')->name('portal.')->group(function () {
+    Route::get('/', [PortalController::class, 'home'])->name('home');
+    Route::get('/request', [PortalController::class, 'form'])->name('form');
+    Route::post('/request', [PortalController::class, 'submit'])->middleware('throttle:6,1')->name('submit');
+    Route::get('/track', [PortalController::class, 'track'])->name('track');
+    Route::post('/track', [PortalController::class, 'track'])->middleware('throttle:10,1')->name('track.check');
+    Route::get('/me', [PortalController::class, 'me'])->name('me');
+    Route::post('/me', [PortalController::class, 'me'])->middleware('throttle:10,1')->name('me.check');
 });

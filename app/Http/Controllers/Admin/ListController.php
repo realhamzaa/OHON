@@ -43,7 +43,7 @@ class ListController extends AdminController
         }
 
         return view('admin.lists.show', [
-            'v' => $v, 'list' => DB::table('saved_lists')->where('id', $v->saved_list_id)->first(), 'members' => $members,
+            'canDoc' => app(\App\Modules\Access\Services\AccessService::class)->can($r->user(), $org, 'documents.manage'), 'v' => $v, 'list' => DB::table('saved_lists')->where('id', $v->saved_list_id)->first(), 'members' => $members,
             'others' => DB::table('saved_list_versions')->where('saved_list_id', $v->saved_list_id)->where('id', '!=', $v->id)->orderBy('version_no')->get(), 'compare' => $compare,
         ]);
     }

@@ -13,6 +13,7 @@ return Application::configure(basePath: dirname(__DIR__))
     ->withMiddleware(function (Middleware $middleware): void {
         $middleware->alias([
             'ohon.ready' => \App\Http\Middleware\EnsureAccountReady::class,
+            'portal' => \App\Http\Middleware\EnsurePortalEnabled::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
