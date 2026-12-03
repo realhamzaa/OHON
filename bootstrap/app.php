@@ -14,6 +14,8 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->appendToGroup('web', \App\Http\Middleware\SecurityHeaders::class);
         $middleware->alias([
             'ohon.ready' => \App\Http\Middleware\EnsureAccountReady::class,
+            'ohon.orgwide' => \App\Http\Middleware\EnsureOrgWide::class,
+            'center' => \App\Http\Middleware\EnsureCenterManager::class,
             'portal' => \App\Http\Middleware\EnsurePortalEnabled::class,
         ]);
     })

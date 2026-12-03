@@ -50,6 +50,10 @@ class UserController extends AdminController
             'password' => ['required', 'string', Password::min(8)],
         ], ['name' => 'الاسم', 'email' => 'البريد الإلكتروني', 'username' => 'اسم المستخدم', 'template' => 'الدور', 'center_id' => 'المركز', 'password' => 'كلمة المرور المؤقتة']);
 
+        if ($d['template'] === 'center_manager' && empty($d['center_id'])) {
+            throw ValidationException::withMessages(['center_id' => 'مدير المركز يجب أن يُربط بمركز محدد.']);
+        }
+
         $username = ! empty($d['username']) ? mb_strtolower(trim($d['username'])) : null;
         if ($username && ($err = UsernameRule::error($username))) {
             throw ValidationException::withMessages(['username' => 'اسم المستخدم: 3-30 حرفاً إنجليزياً صغيراً أو أرقاماً أو . _ - ، وغير مستخدم مسبقاً.']);

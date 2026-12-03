@@ -41,7 +41,18 @@ use App\Http\Controllers\Admin\PortalRequestController;
 use App\Http\Controllers\Portal\PortalController;
 use App\Http\Controllers\VerifyController;
 
-Route::middleware(['auth', 'ohon.ready'])->prefix('admin')->name('admin.')->group(function () {
+Route::middleware(['auth', 'ohon.ready', 'center'])->prefix('center')->name('center.')->group(function () {
+    Route::get('/', [\App\Http\Controllers\Center\CenterController::class, 'home'])->name('home');
+    Route::get('beneficiaries', [\App\Http\Controllers\Center\CenterController::class, 'beneficiaries'])->name('beneficiaries');
+    Route::get('receipts.csv', [\App\Http\Controllers\Center\CenterController::class, 'receiptsCsv'])->name('receipts');
+    Route::get('stock', [\App\Http\Controllers\Center\CenterController::class, 'stock'])->name('stock');
+    Route::get('staff', [\App\Http\Controllers\Center\CenterController::class, 'staff'])->name('staff');
+    Route::post('staff', [\App\Http\Controllers\Center\CenterController::class, 'storeStaff'])->name('staff.store');
+    Route::post('staff/{user}/status/{state}', [\App\Http\Controllers\Center\CenterController::class, 'setActive'])->whereNumber('user')->name('staff.active');
+    Route::post('staff/{user}/password', [\App\Http\Controllers\Center\CenterController::class, 'resetPassword'])->whereNumber('user')->name('staff.password');
+});
+
+Route::middleware(['auth', 'ohon.ready', 'ohon.orgwide'])->prefix('admin')->name('admin.')->group(function () {
     Route::get('/', [DashboardController::class, 'index'])->name('dashboard');
     Route::post('dashboard/widgets', [DashboardController::class, 'widgets'])->name('dashboard.widgets');
     Route::get('notifications', [DashboardController::class, 'notifications'])->name('notifications');

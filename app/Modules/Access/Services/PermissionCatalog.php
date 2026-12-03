@@ -13,7 +13,7 @@ class PermissionCatalog
         'beneficiaries.view', 'beneficiaries.manage', 'households.manage', 'geo.manage',
         'campaigns.view', 'campaigns.manage',
         'inventory.view', 'inventory.manage', 'approvals.decide', 'approvals.self_approve', 'imports.manage', 'lists.manage', 'reports.view',
-        'documents.manage', 'backups.manage', 'backups.restore', 'portal.review',
+        'center.manage', 'documents.manage', 'backups.manage', 'backups.restore', 'portal.review',
     ];
 
     /** Arabic labels for every permission code (codes stay the stored values). */
@@ -38,6 +38,7 @@ class PermissionCatalog
         'imports.manage' => 'استيراد وتصدير البيانات',
         'lists.manage' => 'إدارة قوائم التوزيع',
         'reports.view' => 'عرض التقارير',
+        'center.manage' => 'إدارة مركز توزيع واحد (موظفوه ومستفيدوه ومخزونه)',
         'documents.manage' => 'إصدار وإلغاء الوثائق الرسمية',
         'backups.manage' => 'النسخ الاحتياطي (إنشاء وتنزيل وفحص)',
         'backups.restore' => 'استعادة نسخة احتياطية',

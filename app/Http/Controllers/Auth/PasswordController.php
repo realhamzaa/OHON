@@ -32,6 +32,6 @@ class PasswordController extends Controller
         $user->forceFill(['password' => $data['password'], 'must_change_password' => false])->save();
         $audit->audit($user, null, 'user.password_changed', 'User', (string) $user->id);
 
-        return redirect()->route('pos.select');
+        return redirect()->to(\App\Support\Home::url($user));
     }
 }

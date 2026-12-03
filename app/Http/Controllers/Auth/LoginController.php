@@ -44,7 +44,7 @@ class LoginController extends Controller
         Auth::user()->forceFill(['last_login_at' => now()])->save();
         $accounts->recordAttempt($login, true, Auth::user(), $request);
 
-        return redirect()->intended(route('pos.select'));
+        return redirect()->intended(\App\Support\Home::url(Auth::user()));
     }
 
     public function logout(Request $request)
