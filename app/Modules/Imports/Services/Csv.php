@@ -16,16 +16,22 @@ class Csv
     public static function build(array $header, iterable $rows): string
     {
         $f = fopen('php://temp', 'w+');
-        fwrite($f, "\xEF\xBB\xBF");
-        fputcsv($f, array_map([self::class, 'safe'], $header));
-        foreach ($rows as $row) {
-            fputcsv($f, array_map([self::class, 'safe'], (array) $row));
-        }
+        self::write($f, $header, $rows);
         rewind($f);
         $out = stream_get_contents($f);
         fclose($f);
 
         return $out;
+    }
+
+    /** @param resource $stream */
+    public static function write($stream, array $header, iterable $rows): void
+    {
+        fwrite($stream, "\xEF\xBB\xBF");
+        fputcsv($stream, array_map([self::class, 'safe'], $header));
+        foreach ($rows as $row) {
+            fputcsv($stream, array_map([self::class, 'safe'], (array) $row));
+        }
     }
 
     /** @return array{0: string[], 1: array<int, array<string,string>>} headers (lowercase) and rows keyed by file line number */
@@ -62,6 +68,35 @@ class Csv
         fclose($f);
 
         return [$headers ?? [], $rows];
+    }
+
+    /** @param resource $stream */
+    public static function read($stream): \Generator
+    {
+        $line = 0;
+        do {
+            $first = fgets($stream);
+            if ($first === false) {
+                return;
+            }
+            $first = preg_replace('/^\xEF\xBB\xBF/', '', $first);
+            $line++;
+        } while (trim($first) === '');
+        $delimiter = substr_count($first, ';') > substr_count($first, ',') ? ';' : ',';
+        $headers = array_map(fn ($column) => strtolower(trim((string) $column)), str_getcsv(trim($first), $delimiter));
+        yield $line => $headers;
+        while (($columns = fgetcsv($stream, 0, $delimiter)) !== false) {
+            $line++;
+            if ($columns === [null] || (count($columns) === 1 && trim((string) $columns[0]) === '')) {
+                continue;
+            }
+            $row = [];
+            foreach ($headers as $index => $header) {
+                $value = trim((string) ($columns[$index] ?? ''));
+                $row[$header] = mb_check_encoding($value, 'UTF-8') ? $value : self::fromWindows1256($value);
+            }
+            yield $line => $row;
+        }
     }
 
     /** Windows-1256 to UTF-8. Uses iconv (CP1256), falls back to mbstring, else leaves the text unchanged. */

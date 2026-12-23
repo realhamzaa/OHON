@@ -5,7 +5,7 @@
 
 ## 1) تجهيز الخادم
 1. ثبّت XAMPP (PHP 8.2+) وPostgreSQL وNode.js وComposer.
-2. في `php.ini` فعّل الإضافات: `pdo_pgsql`, `pgsql`, `openssl`, `mbstring`, `fileinfo`, `iconv`.
+2. في `php.ini` فعّل الإضافات `pdo_pgsql`, `pgsql`, `openssl`, `mbstring`, `fileinfo`, `iconv`, `zip`, `xmlreader`. يحتاج XLSX إلى الإضافتين الأخيرتين. تحقّق من إعدادات PHP في Apache وفي سطر الأوامر.
 3. أنشئ قاعدة بيانات `ohon` ومستخدماً لها في PostgreSQL.
 4. انسخ `.env.example` إلى `.env` واضبط:
    - `DB_CONNECTION=pgsql` و`DB_HOST=127.0.0.1` و`DB_DATABASE=ohon` و`DB_USERNAME` و`DB_PASSWORD`.
@@ -30,7 +30,19 @@
   `New-NetFirewallRule -DisplayName "OHON" -Direction Inbound -Protocol TCP -LocalPort 8000 -Action Allow -Profile Private`
 - لا تفتح المنفذ للإنترنت. استخدم الشبكة المحلية فقط.
 
+## عامل طابور الاستيراد والتصدير
+
+اضبط `QUEUE_CONNECTION=database` و`DB_QUEUE_RETRY_AFTER=300` في إعدادات الخادم. عند استخدام ذاكرة التهيئة المؤقتة أعد بناءها بعد التعديل. شغّل العامل من جذر OHON بحساب Windows المخصص للتطبيق:
+
+```powershell
+& 'C:\xampp\php\php.exe' artisan queue:work database --queue=imports,exports --sleep=2 --timeout=240 --tries=3 --no-interaction
+```
+
+للتشغيل بعد إقلاع الجهاز، اجعل أمر PHP مهمة طويلة الأمد في Windows Task Scheduler مع مجلد العمل الصحيح وإعادة التشغيل عند الفشل. أبقِ الجدولة الدورية منفصلة لتفعيل تنظيف ملفات التصدير والنسخ الاحتياطي. بعد نشر تحديث أعد تحميل العامل باستخدام `php artisan queue:restart` إذا كان مدير المهام يعيد تشغيل العملية عند خروجها. راقب حالة الدفعات والملفات من شاشة الاستيراد والتصدير واستخدم `php artisan queue:failed` لتشخيص الفشل.
+
 ## 3) النسخ الاحتياطي والاستعادة
+
+في بيئة اختبار، يمكن التحقق من نسخة مشفرة وفكها باستخدام `BackupService::decrypt` ثم تشغيل `pg_restore --no-owner --single-transaction --exit-on-error` إلى قاعدة اختبار فارغة. قارن السجلات والعلاقات المتوقعة بعد الاستعادة. احتفظ بالملف المفكوك داخل بيئة الاختبار فقط.
 - النسخ مشفّرة (AES-256-GCM) بمفتاح `OHON_BACKUP_KEY` في `.env` (إن تُرك فارغاً يُستخدم `APP_KEY`).
   **احفظ المفتاح في مكان آمن خارج الخادم**: بدونه لا تُفتح النسخ، وتغييره يجعل النسخ القديمة غير قابلة للفتح.
 - النسخ تحتاج `pg_dump` و`pg_restore`. إن لم يكونا في PATH اكتب مسارهما في `.env`:

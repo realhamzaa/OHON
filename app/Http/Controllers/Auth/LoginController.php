@@ -41,6 +41,7 @@ class LoginController extends Controller
 
         RateLimiter::clear($throttleKey);
         $request->session()->regenerate();
+        $request->session()->forget(['current_org_id', 'current_center_membership_id']);
         Auth::user()->forceFill(['last_login_at' => now()])->save();
         $accounts->recordAttempt($login, true, Auth::user(), $request);
 

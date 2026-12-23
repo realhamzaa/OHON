@@ -15,7 +15,9 @@ class SecurityHeaders
         $h = $response->headers;
         $h->set('X-Content-Type-Options', 'nosniff');
         $h->set('X-Frame-Options', 'SAMEORIGIN');
-        $h->set('Referrer-Policy', 'same-origin');
+        if (!$h->has('Referrer-Policy')) {
+            $h->set('Referrer-Policy', 'same-origin');
+        }
         $h->set('Permissions-Policy', 'camera=(self), microphone=(), geolocation=()'); // camera is used by QR scanning at the POS
         if ($request->isSecure()) {
             $h->set('Strict-Transport-Security', 'max-age=15552000');

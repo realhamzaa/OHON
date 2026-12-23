@@ -60,9 +60,9 @@ class ApprovalService
         });
     }
 
-    public function request(string $org, string $type, array $payload, string $reason, ?User $actor, ?string $subjectType = null, ?string $subjectId = null): string
+    public function request(string $org, string $type, array $payload, string $reason, ?User $actor, ?string $subjectType = null, ?string $subjectId = null, ?string $center = null, ?array $snapshot = null): string
     {
-        if (! isset(self::TYPES[$type])) {
+        if (! isset(self::TYPES[$type]) && !(isset(OperationPolicies::ACTIONS[$type]) && $snapshot)) {
             throw ValidationException::withMessages(['type' => 'نوع الموافقة غير معروف.']);
         }
         if (trim($reason) === '') {
@@ -70,43 +70,60 @@ class ApprovalService
         }
         $id = (string) Str::uuid();
         DB::table('approval_requests')->insert(['id' => $id, 'organization_id' => $org, 'type' => $type, 'subject_type' => $subjectType, 'subject_id' => $subjectId,
-            'payload' => json_encode($payload), 'reason' => $reason, 'requested_by' => $actor?->id, 'created_at' => now(), 'updated_at' => now()]);
+            'center_id'=>$center,'policy_snapshot'=>$snapshot ? json_encode($snapshot, JSON_THROW_ON_ERROR) : null,
+            'payload' => json_encode($payload, JSON_THROW_ON_ERROR), 'reason' => $reason, 'requested_by' => $actor?->id, 'created_at' => now(), 'updated_at' => now()]);
         $this->access->audit($actor, $org, 'approval.requested', 'ApprovalRequest', $id, null, ['type' => $type, 'reason' => $reason]);
-        $this->notifyStep($org, $type, 1, $id);
+        $this->notifyStep($org, $type, 1, $id, $snapshot, $center, $actor?->id);
 
         return $id;
     }
 
-    private function notifyStep(string $org, string $type, int $step, string $id): void
+    private function notifyStep(string $org,string $type,int $step,string $id,?array $snapshot=null,?string $center=null,?int $requester=null): void
     {
-        $steps = $this->steps($org, $type);
-        $perm = $steps[$step - 1]->permission ?? 'approvals.decide';
-        app(NotificationService::class)->toPermission($org, $perm, 'approval', 'طلب موافقة جديد: ' . self::TYPES[$type], null, '/admin/approvals');
+        $notifications=app(NotificationService::class);
+        $title='طلب موافقة جديد: '.(self::TYPES[$type] ?? OperationPolicies::ACTIONS[$type]);
+        if (!$snapshot) {
+            $perm=$this->steps($org,$type)[$step-1]->permission ?? 'approvals.decide';
+            $notifications->toPermission($org,$perm,'approval',$title,null,'/admin/approvals');
+            return;
+        }
+        $ids=DB::table('memberships')->where('organization_id',$org)->where('is_active',true)->distinct()->pluck('user_id');
+        $policy=app(OperationPolicies::class);
+        foreach (User::whereIn('id',$ids)->where('is_active',true)->get() as $user) {
+            if ($user->id!==$requester && $policy->actorMatches($org,$snapshot[$step-1],$user,$center)) {
+                $notifications->toUser($org,$user->id,'approval',$title,null,'/admin/approvals');
+            }
+        }
     }
 
     public function decide(string $org, string $requestId, string $decision, ?string $reason, User $actor): object
     {
-        if (! in_array($decision, ['approve', 'reject'], true)) {
+        if (! in_array($decision, ['approve', 'reject', 'cancel'], true)) {
             throw ValidationException::withMessages(['decision' => 'القرار غير صالح.']);
         }
-        if ($decision === 'reject' && trim((string) $reason) === '') {
-            throw ValidationException::withMessages(['reason' => 'سبب الرفض مطلوب.']);
-        }
-
         return DB::transaction(function () use ($org, $requestId, $decision, $reason, $actor) {
             $r = DB::table('approval_requests')->where('id', $requestId)->where('organization_id', $org)->lockForUpdate()->first();
             abort_unless($r, 404);
             if ($r->status !== 'pending') {
                 throw ValidationException::withMessages(['request' => 'تم البت في هذا الطلب مسبقاً.']);
             }
-            $steps = $this->steps($org, $r->type);
-            $step = $steps[$r->current_step - 1];
-
-            if (! $this->access->can($actor, $org, $step->permission)) {
-                throw ValidationException::withMessages(['permission' => "لا تملك الصلاحية المطلوبة لهذه الخطوة ({$step->permission})."]);
+            $snapshot=$r->policy_snapshot ? json_decode($r->policy_snapshot,true,flags:JSON_THROW_ON_ERROR) : null;
+            if (!$snapshot && $decision==='reject' && trim((string)$reason)==='') {
+                throw ValidationException::withMessages(['reason'=>__('سبب الرفض مطلوب.')]);
             }
-            if ($r->requested_by === $actor->id && ! $this->access->can($actor, $org, 'approvals.self_approve')) {
-                throw ValidationException::withMessages(['permission' => 'لا يمكنك البت في طلب قدّمته بنفسك.']);
+            $steps=$snapshot ?? $this->steps($org,$r->type);
+            if ($decision==='cancel') {
+                abort_unless($actor->id===$r->requested_by || $this->access->isOrganizationAdmin($actor,$org),403);
+                DB::table('approval_requests')->where('id',$requestId)->update(['status'=>'cancelled','decided_at'=>now(),'updated_at'=>now()]);
+                $this->onRejected($org,$r,$actor);
+                $this->access->audit($actor,$org,'approval.cancelled','ApprovalRequest',$requestId,null,['reason'=>$reason]);
+                if ($r->requested_by && $r->requested_by!==$actor->id) {
+                    app(NotificationService::class)->toUser($org,$r->requested_by,'approval_result',__('أُلغي طلب الموافقة.'),$reason,'/admin/approvals');
+                }
+                return DB::table('approval_requests')->where('id',$requestId)->first();
+            }
+            if (!$this->canDecide($org,$r,$actor)) {
+                throw ValidationException::withMessages(['permission'=>__('لا يمكنك البت في هذا الطلب.')]);
             }
 
             DB::table('approval_decisions')->insert(['id' => (string) Str::uuid(), 'approval_request_id' => $r->id, 'step_no' => $r->current_step,
@@ -120,13 +137,13 @@ class ApprovalService
                 $this->apply($org, $r, $actor);
             } else {
                 DB::table('approval_requests')->where('id', $r->id)->update(['current_step' => $r->current_step + 1, 'updated_at' => now()]);
-                $this->notifyStep($org, $r->type, $r->current_step + 1, $r->id);
+                $this->notifyStep($org, $r->type, $r->current_step + 1, $r->id, $snapshot, $r->center_id, $r->requested_by);
             }
             $this->access->audit($actor, $org, 'approval.' . $decision, 'ApprovalRequest', $r->id, null, ['step' => $r->current_step, 'reason' => $reason]);
 
             if ($r->requested_by && $r->requested_by !== $actor->id && ($decision === 'reject' || $r->current_step >= count($steps))) {
                 app(NotificationService::class)->toUser($org, (int) $r->requested_by, 'approval_result',
-                    ($decision === 'approve' ? 'تمت الموافقة: ' : 'تم الرفض: ') . self::TYPES[$r->type], $reason, '/admin/approvals');
+                    ($decision === 'approve' ? 'تمت الموافقة: ' : 'تم الرفض: ') . (self::TYPES[$r->type] ?? OperationPolicies::ACTIONS[$r->type]), $reason, '/admin/approvals');
             }
 
             return DB::table('approval_requests')->where('id', $r->id)->first();
@@ -138,6 +155,11 @@ class ApprovalService
         $p = json_decode((string) $r->payload, true) ?: [];
         $requester = $r->requested_by ? User::find($r->requested_by) : $actor;
 
+        if ($r->policy_snapshot) {
+            abort_unless($requester,403);
+            app(OperationExecutor::class)->apply($org,$r->type,$p,$r->center_id,$requester);
+            return;
+        }
         switch ($r->type) {
             case 'stock_adjustment':
                 app(InventoryService::class)->applyAdjustment($org, $p['batch_id'], (float) $p['delta'], (string) $r->reason, $requester);
@@ -160,18 +182,37 @@ class ApprovalService
         }
     }
 
-    /** Whether the user could decide the request now (for showing buttons). */
+    public function canView(string $org,object $request,User $actor): bool
+    {
+        if ($request->requested_by===$actor->id || $this->access->isOrganizationAdmin($actor,$org)) {
+            return true;
+        }
+        if (!$request->policy_snapshot) {
+            return $this->access->can($actor,$org,'approvals.decide');
+        }
+        $policy=app(OperationPolicies::class);
+        foreach (json_decode($request->policy_snapshot,true,flags:JSON_THROW_ON_ERROR) as $step) {
+            if ($policy->actorMatches($org,$step,$actor,$request->center_id)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     public function canDecide(string $org, object $r, User $u): bool
     {
-        if ($r->status !== 'pending') {
+        if ($r->status !== 'pending' || !$u->is_active) {
             return false;
         }
-        $steps = $this->steps($org, $r->type);
-        $perm = $steps[$r->current_step - 1]->permission ?? 'approvals.decide';
-        if (! $this->access->can($u, $org, $perm)) {
-            return false;
+        if ($r->policy_snapshot) {
+            $steps=json_decode($r->policy_snapshot,true,flags:JSON_THROW_ON_ERROR);
+            return $r->requested_by!==$u->id
+                && app(OperationPolicies::class)->actorMatches($org,$steps[$r->current_step-1] ?? [],$u,$r->center_id);
         }
+        $steps=$this->steps($org,$r->type);
+        $permission=$steps[$r->current_step-1]->permission ?? null;
 
-        return $r->requested_by !== $u->id || $this->access->can($u, $org, 'approvals.self_approve');
+        return $permission && $this->access->can($u,$org,$permission)
+            && ($r->requested_by!==$u->id || $this->access->can($u,$org,'approvals.self_approve'));
     }
 }

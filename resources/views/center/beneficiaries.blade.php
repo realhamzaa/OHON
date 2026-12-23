@@ -1,20 +1,22 @@
 @extends('layouts.app')
-@section('title', 'مستفيدو المركز')
+@section('title', \App\Support\LocalizedText::display('مستفيدو المركز'))
 @section('width', 'max-w-5xl')
 @section('content')
-<h1 class="mb-1 text-xl font-bold">مستفيدو {{ $center->name }}</h1>
-<form method="GET" class="mb-3 flex gap-2">
-    <input name="q" value="{{ $term }}" placeholder="بحث بالاسم أو رقم الهوية" class="w-full rounded border border-slate-300 p-2">
-    <button class="btn btn-primary">بحث</button>
-    <a class="btn" href="{{ route('center.beneficiaries', array_filter(['q' => $term, 'format' => 'csv'])) }}">CSV</a>
-</form>
-<div class="overflow-x-auto card !p-0"><table class="w-full text-right text-sm">
-    <thead class="bg-slate-50"><tr><th class="p-2">الاسم</th><th class="p-2">رقم الهوية</th><th class="p-2">الحملة</th><th class="p-2">الحالة</th></tr></thead>
+<x-page-heading :title="__('مستفيدو المركز')" :description="$center->name" />
+<div class="mb-3 flex flex-wrap gap-2">
+    <form method="GET" class="flex flex-1 gap-2">
+        <input name="q" value="{{ $term }}" placeholder="{{ \App\Support\LocalizedText::display('بحث بالاسم أو رقم الهوية') }}" class="w-full rounded border border-slate-300 p-2">
+        <button class="btn btn-primary">{{ \App\Support\LocalizedText::display('بحث') }}</button>
+    </form>
+    <form method="POST" action="{{ route('center.exports.create', 'beneficiaries') }}">@csrf<input type="hidden" name="q" value="{{ $term }}"><button class="btn btn-light btn-sm">{{ __('تجهيز الملف') }} CSV</button></form>
+</div>
+<div class="data-panel"><table class="w-full text-start text-sm">
+    <thead class="bg-slate-50"><tr><th class="p-2">{{ \App\Support\LocalizedText::display('الاسم') }}</th><th class="p-2">{{ \App\Support\LocalizedText::display('رقم الهوية') }}</th><th class="p-2">{{ \App\Support\LocalizedText::display('الحملة') }}</th><th class="p-2">{{ \App\Support\LocalizedText::display('الحالة') }}</th><th class="p-2">{{ __('يوم التوزيع') }}</th></tr></thead>
     <tbody>
     @forelse ($rows as $x)
-        <tr class="border-t"><td class="p-2">{{ $x->name }}</td><td class="p-2" dir="ltr">{{ $x->nid }}</td><td class="p-2">{{ $x->campaign }}</td><td class="p-2">{{ \App\Support\Labels::get(\App\Support\Labels::ENTITLEMENT, $x->status) }}</td></tr>
+        <tr class="border-t"><td class="p-2"><bdi>{{ app()->isLocale('en') ? ($x->full_name_en ?? $x->full_name_ar ?? $x->name) : ($x->full_name_ar ?? $x->full_name_en ?? $x->name) }}</bdi></td><td class="p-2" dir="ltr">{{ $x->nid }}</td><td class="p-2">{{ $x->campaign }}</td><td class="p-2">{{ \App\Support\Labels::get(\App\Support\Labels::ENTITLEMENT, $x->status) }}</td><td class="p-2"><bdi>{{ $x->scheduled_on ?? __('بلا موعد') }}</bdi></td></tr>
     @empty
-        <tr><td colspan="4" class="empty p-4">لا يوجد مستفيدون موزّعون على هذا المركز.</td></tr>
+        <tr><td colspan="5" class="empty p-4">{{ \App\Support\LocalizedText::display('لا يوجد مستفيدون موزّعون على هذا المركز.') }}</td></tr>
     @endforelse
     </tbody>
 </table></div>

@@ -13,9 +13,21 @@ class Beneficiary extends Model
 {
     use HasUuids, SoftDeletes;
 
-    protected $fillable = ['organization_id', 'beneficiary_number', 'full_name', 'national_id', 'phone', 'gender', 'date_of_birth', 'is_active', 'override_area_id', 'override_address_line'];
+    public function overrideArea(): \Illuminate\Database\Eloquent\Relations\BelongsTo
+    {
+        return $this->belongsTo(\App\Modules\Geo\Models\Area::class, 'override_area_id');
+    }
+
+    protected $fillable = ['organization_id', 'beneficiary_number', 'full_name', 'full_name_ar', 'full_name_en', 'national_id', 'phone', 'gender', 'date_of_birth', 'marital_status', 'is_active', 'override_area_id', 'override_address_line'];
 
     protected $casts = ['is_active' => 'boolean', 'date_of_birth' => 'date'];
+
+    public function displayName(): string
+    {
+        return app()->isLocale('en')
+            ? ($this->full_name_en ?? $this->full_name_ar ?? $this->full_name)
+            : ($this->full_name_ar ?? $this->full_name_en ?? $this->full_name);
+    }
 
     public function memberships(): HasMany { return $this->hasMany(HouseholdMember::class); }
     public function currentMembership()

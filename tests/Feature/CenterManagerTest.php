@@ -135,7 +135,9 @@ class CenterManagerTest extends TestCase
 
     public function test_manager_creates_clerks_only_for_own_center_and_cannot_choose_role(): void
     {
+        $area=app(\App\Modules\Geo\Services\AreaService::class)->create($this->org->id,'city','Fixture City','STAFF-GEO');
         $this->actingAs($this->mgrA)->post('/center/staff', [
+            'national_id'=>'000000811','mobile'=>'0591234567','date_of_birth'=>'1990-01-01','gender'=>'male','geo_path'=>[$area->id],'address_line'=>'Fixture address',
             'name' => 'Clerk New', 'email' => 'new-clerk@example.com', 'password' => 'temp-pass-123',
             'template' => 'admin', 'center_id' => $this->cb->id, 'role_id' => 'x',
         ])->assertSessionHasNoErrors();
@@ -192,7 +194,8 @@ class CenterManagerTest extends TestCase
 
     public function test_admin_must_give_a_center_to_a_center_manager(): void
     {
-        $base = ['name' => 'M', 'email' => 'm@example.com', 'template' => 'center_manager', 'password' => 'temp-pass-123'];
+        $area=app(\App\Modules\Geo\Services\AreaService::class)->create($this->org->id,'city','Fixture City','STAFF-GEO');
+        $base = ['national_id'=>'000000812','mobile'=>'0591234567','date_of_birth'=>'1990-01-01','gender'=>'male','geo_path'=>[$area->id],'address_line'=>'Fixture address','name' => 'M', 'email' => 'm@example.com', 'template' => 'center_manager', 'password' => 'temp-pass-123'];
         $this->actingAs($this->admin)->post('/admin/users', $base)->assertSessionHasErrors('center_id');
         $this->actingAs($this->admin)->post('/admin/users', $base + ['center_id' => $this->ca->id])->assertSessionHasNoErrors();
         $this->assertSame($this->ca->id, Membership::where('user_id', User::where('email', 'm@example.com')->value('id'))->value('center_id'));

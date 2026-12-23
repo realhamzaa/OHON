@@ -1,39 +1,57 @@
 @extends('layouts.app')
-@section('title', 'قوائم التوزيع')
+@section('title', \App\Support\LocalizedText::display('قوائم التوزيع'))
 @section('width', 'max-w-5xl')
 @section('content')
-<div class="mb-3 flex flex-wrap items-center justify-between gap-2">
-    <h1 class="text-xl font-bold">قوائم التوزيع: {{ $c->name }}</h1>
-    <a href="{{ route('admin.campaigns.show', $c) }}" class="text-emerald-800 underline">رجوع للحملة</a>
-</div>
-<form method="GET" class="mb-3 flex gap-2">
-    <select name="center" class="rounded border border-slate-300 bg-white p-2"><option value="">كل المراكز</option>
-        @foreach ($centers as $ce)<option value="{{ $ce->id }}" @selected($centerId === $ce->id)>{{ $ce->name }}</option>@endforeach</select>
-    <button class="rounded bg-slate-800 px-4 text-white">عرض</button>
+<x-page-heading :title="__('قوائم التوزيع')" :description="$c->name">
+    <x-slot:actions><a href="{{ route('admin.campaigns.show', $c) }}" class="btn btn-light">{{ __('رجوع للحملة') }}</a></x-slot:actions>
+</x-page-heading>
+<form method="GET" class="card filter-bar">
+    <label class="min-w-0 flex-1">{{ __('الاسم أو الهوية أو مرجع الأسرة') }}<input name="q" value="{{ $term }}" class="mt-1 w-full"></label>
+    <label>{{ __('المركز') }}<select name="center" class="mt-1 block w-full"><option value="">{{ __('كل المراكز') }}</option>
+        @foreach ($centers as $ce)<option value="{{ $ce->id }}" @selected($centerId === $ce->id)>{{ $ce->name }}</option>@endforeach</select></label>
+    <x-field name="date" type="date" :label="__('يوم التوزيع')" :value="$date" />
+    <label class="flex items-center gap-2"><input name="schedule" type="checkbox" value="unscheduled" @checked($schedule)>{{ __('بلا موعد') }}</label>
+    <button class="btn btn-primary">{{ __('عرض') }}</button>
 </form>
 <div class="space-y-2">
 @forelse ($list as $row)
     <div class="card !p-3">
         <div class="flex flex-wrap items-center justify-between gap-2">
-            <div><b>{{ $row['label'] }}</b> <span class="rounded bg-slate-100 px-2 text-sm">{{ $statusAr[$row['e']->status] ?? $row['e']->status }}</span></div>
-            <div class="text-sm">المركز: {{ $centers->firstWhere('id', $row['a']->center_id)->name ?? '?' }} {{ $row['a']->source === 'manual' ? '(يدوي)' : '' }}</div>
+            <div><b><bdi>{{ $row['label'] }}</bdi></b> <x-badge>{{ __($statusAr[$row['e']->status] ?? $row['e']->status) }}</x-badge></div>
+            <div class="text-sm">{{ \App\Support\LocalizedText::display('المركز') }}: {{ $centers->firstWhere('id', $row['a']->center_id)->name ?? '?' }} {{ $row['a']->source === 'manual' ? \App\Support\LocalizedText::display('(يدوي)') : '' }}</div>
         </div>
+        <p class="mt-1 text-sm">{{ __('يوم التوزيع') }} · <bdi>{{ $row['a']->scheduled_on?->toDateString() ?? __('بلا موعد') }}</bdi></p>
         @if (in_array($c->status, ['preparing', 'approved', 'active']))
         <form method="POST" action="{{ route('admin.campaigns.reassign', [$c, $row['a']]) }}" class="mt-2 flex flex-wrap gap-2 text-sm">
             @csrf
-            <select name="center_id" class="rounded border border-slate-300 bg-white p-1">@foreach ($centers as $ce)<option value="{{ $ce->id }}">{{ $ce->name }}</option>@endforeach</select>
-            <input name="reason" placeholder="سبب النقل" class="rounded border border-slate-300 p-1">
-            <button class="btn btn-light btn-sm">نقل إلى مركز</button>
+            <select name="center_id" aria-label="{{ __('المركز') }}">
+                @foreach ($centers->where('is_active',true) as $ce)
+                    <option value="{{ $ce->id }}" @selected($ce->id === $row['a']->center_id)>{{ $ce->name }}</option>
+                @endforeach
+            </select>
+            @if (!empty($c->distribution_schedule['days']))
+                <select name="scheduled_on" aria-label="{{ __('يوم التوزيع') }}">
+                    <option value="">{{ __('حفظ الموعد أو اختيار أول يوم متاح') }}</option>
+                    @foreach (collect($c->distribution_schedule['days'])->keys()->sort() as $day)
+                        @if ($day >= \App\Support\OperationalDate::today())
+                            <option value="{{ $day }}">{{ $day }}</option>
+                        @endif
+                    @endforeach
+                </select>
+            @endif
+            <input name="reason" placeholder="{{ \App\Support\LocalizedText::display('سبب النقل') }}" class="rounded border border-slate-300 p-1">
+            <button class="btn btn-light btn-sm">{{ \App\Support\LocalizedText::display('تحديث المركز والموعد') }}</button>
         </form>
         @endif
         @if (in_array($row['e']->status, ['open', 'partial']))
-        <form method="POST" action="{{ route('admin.campaigns.close', [$c, $row['e']]) }}" class="mt-1 flex flex-wrap gap-2 text-sm" onsubmit="return confirm('إغلاق الاستحقاق دون تسليم كامل؟')">
+        <form method="POST" action="{{ route('admin.campaigns.close', [$c, $row['e']]) }}" class="mt-1 flex flex-wrap gap-2 text-sm" data-confirm="{{ __('إغلاق الاستحقاق دون تسليم كامل؟') }}">
             @csrf
-            <input name="reason" placeholder="سبب إغلاق الاستحقاق" class="rounded border border-slate-300 p-1">
-            <button class="rounded bg-red-100 px-2 py-1 text-red-800">إغلاق الاستحقاق</button>
+            <input name="reason" placeholder="{{ \App\Support\LocalizedText::display('سبب إغلاق الاستحقاق') }}" class="rounded border border-slate-300 p-1">
+            <button class="rounded bg-red-100 px-2 py-1 text-red-800">{{ \App\Support\LocalizedText::display('إغلاق الاستحقاق') }}</button>
         </form>
         @endif
     </div>
-@empty <p class="rounded bg-white p-4 shadow">لا توجد توزيعات.</p> @endforelse
+@empty <p class="rounded bg-white p-4 shadow">{{ \App\Support\LocalizedText::display('لا توجد توزيعات.') }}</p> @endforelse
 </div>
+<div class="mt-4">{{ $list->links() }}</div>
 @endsection

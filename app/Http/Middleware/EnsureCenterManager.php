@@ -15,6 +15,8 @@ class EnsureCenterManager
         $m = $request->user() ? Home::centerMembership($request->user()) : null;
         abort_unless($m, 403);
         $request->attributes->set('center_membership', $m);
+        view()->share('centerChoices', \App\Support\Home::centerMemberships($request->user()));
+        view()->share('currentCenterMembership', $m);
 
         return $next($request);
     }

@@ -11,7 +11,7 @@ class DistributionReceipt extends Model
 
     public const UPDATED_AT = null;
 
-    protected $fillable = ['organization_id', 'campaign_id', 'entitlement_id', 'center_id', 'recorded_by', 'recipient_name', 'recipient_national_id', 'is_proxy', 'request_key'];
+    protected $fillable = ['organization_id', 'campaign_id', 'entitlement_id', 'center_id', 'recorded_by', 'recipient_name', 'recipient_national_id', 'is_proxy', 'request_key', 'public_reference'];
 
-    protected $casts = ['is_proxy' => 'boolean'];
+    protected $casts = ['is_proxy' => 'boolean', 'cancelled_at' => 'datetime'];
 }

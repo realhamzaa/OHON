@@ -1,18 +1,35 @@
 @extends('layouts.app')
-@section('title', 'الحملات')
+@section('title', __('الحملات'))
 @section('width', 'max-w-4xl')
 @section('content')
-<h1 class="mb-4 text-xl font-bold">الحملات</h1>
-<form method="POST" action="{{ route('admin.campaigns.store') }}" class="mb-4 grid gap-2 card sm:grid-cols-3">
-    @csrf
-    <input name="name" placeholder="اسم الحملة" value="{{ old('name') }}" class="rounded border border-slate-300 p-2">
-    <input name="code" placeholder="الرمز" dir="ltr" value="{{ old('code') }}" class="rounded border border-slate-300 p-2">
-    <button class="btn btn-primary">إنشاء حملة</button>
+<x-page-heading :title="__('الحملات')" />
+<form method="GET" class="card filter-bar">
+    <label>{{ __('الحالة') }}
+        <select name="status" class="mt-1 block w-full"><option value="">{{ __('كل الحالات') }}</option>
+            @foreach ($statusAr as $key => $label)<option value="{{ $key }}" @selected(request('status') === $key)>{{ __($label) }}</option>@endforeach
+        </select>
+    </label>
+    <button class="btn btn-primary">{{ __('تطبيق') }}</button>
 </form>
-@forelse ($list as $c)
-    <a href="{{ route('admin.campaigns.show', $c) }}" class="mb-2 flex items-center justify-between card">
-        <span class="font-semibold">{{ $c->name }} <span class="text-sm text-slate-500" dir="ltr">{{ $c->code }}</span></span>
-        <span class="rounded bg-slate-100 px-2 py-1 text-sm">{{ $statusAr[$c->status] }}</span>
-    </a>
-@empty <p class="rounded bg-white p-4 shadow">لا توجد حملات.</p> @endforelse
+<div class="module-split">
+    <section aria-label="{{ __('الحملات') }}" class="space-y-2">
+        @forelse ($list as $campaign)
+            <a href="{{ route('admin.campaigns.show', $campaign) }}" class="card module-link">
+                <span class="section-mark" aria-hidden="true">⚑</span>
+                <div><strong><bdi>{{ $campaign->name }}</bdi></strong><small><bdi>{{ $campaign->code }}</bdi></small></div>
+                <x-badge :tone="$campaign->status === 'active' ? 'success' : 'neutral'">{{ \App\Support\Labels::get(\App\Support\Labels::CAMPAIGN, $campaign->status) }}</x-badge>
+            </a>
+        @empty <x-empty>{{ __('لا توجد حملات.') }}</x-empty> @endforelse
+        {{ $list->links() }}
+    </section>
+    <x-action-drawer :label="__('إنشاء حملة')" :open="$errors->any()">
+        <form method="POST" action="{{ route('admin.campaigns.store') }}" class="space-y-3">
+            @csrf
+            <x-field name="name" :label="__('اسم الحملة')" required />
+            <x-field name="starts_on" type="date" :label="__('تاريخ البداية')" />
+            <x-field name="ends_on" type="date" :label="__('تاريخ النهاية')" />
+            <button class="btn btn-primary w-full">{{ __('إنشاء حملة') }}</button>
+        </form>
+    </x-action-drawer>
+</div>
 @endsection

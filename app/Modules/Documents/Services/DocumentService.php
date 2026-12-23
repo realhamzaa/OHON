@@ -55,6 +55,14 @@ class DocumentService
         }
 
         return DB::transaction(function () use ($org, $type, $content, $meta, $actor, $replacesId) {
+            if (($meta['source'] ?? null) === 'delivery') {
+                $receipt = DB::table('distribution_receipts')->where('organization_id', $org)
+                    ->where('id', $meta['receipt_id'])->lockForUpdate()->first();
+                abort_unless($receipt, 404);
+                if ($receipt->cancelled_at) {
+                    throw ValidationException::withMessages(['receipt' => \App\Support\LocalizedText::display('لا يمكن إصدار وثيقة لإيصال ملغى.')]);
+                }
+            }
             $issued = now();
             [$seq, $number] = $this->nextNumber($org, $type, (int) $issued->format('Y'));
             $iso = $issued->toIso8601String();
@@ -100,6 +108,16 @@ class DocumentService
             $this->access->audit($actor, $org, 'document.cancelled', 'Document', $id, ['status' => 'issued'], ['status' => 'cancelled', 'reason' => $reason]);
             SyncOutbox::record($org, 'document', $id, 'cancelled');
         });
+    }
+
+    public function cancelForDelivery(string $org, string $receiptId, string $reason, User $actor): void
+    {
+        $documents = DB::table('documents')->where('organization_id', $org)
+            ->where('type', 'DLV')->where('meta->receipt_id', $receiptId)->where('status', 'issued')
+            ->orderBy('id')->lockForUpdate()->pluck('id');
+        foreach ($documents as $id) {
+            $this->cancel($org, $id, $reason, $actor);
+        }
     }
 
     /** Issues a new document (new number) that replaces an issued one; the old one becomes "replaced". EVT needs new text. */
@@ -156,7 +174,9 @@ class DocumentService
 
         return ['title' => 'إيصال تسليم', 'columns' => ['الصنف', 'الكمية', 'الوحدة'], 'rows' => $rows,
             'lines' => ['الحملة: ' . $campaign, 'المركز: ' . $center, 'المستلم: ' . $r->recipient_name . ' (' . $r->recipient_national_id . ')',
-                $r->is_proxy ? 'استلم نيابةً عن المستفيد' : 'استلم المستفيد بنفسه', 'وقت التسليم: ' . substr((string) $r->created_at, 0, 16)]];
+                $r->is_proxy ? 'استلم نيابةً عن المستفيد' : 'استلم المستفيد بنفسه',
+                'وقت التسليم: ' . substr((string) $r->created_at, 0, 16),
+                ...($r->public_reference ? ['مرجع الإيصال: '.$r->public_reference] : [])]];
     }
 
     public function buildEvent(string $title, string $text): array
@@ -193,16 +213,10 @@ class DocumentService
         return json_decode($raw, true) ?: [];
     }
 
-    /** SVG of the QR code if the optional package bacon/bacon-qr-code is installed, else null (the page shows the link instead). */
     public function qrSvg(string $url): ?string
     {
-        if (! class_exists(\BaconQrCode\Writer::class)) {
-            return null;
-        }
         try {
-            $renderer = new \BaconQrCode\Renderer\ImageRenderer(new \BaconQrCode\Renderer\RendererStyle\RendererStyle(160, 1), new \BaconQrCode\Renderer\Image\SvgImageBackEnd());
-
-            return (new \BaconQrCode\Writer($renderer))->writeString($url);
+            return \App\Support\QrCode::svg($url, size: 160);
         } catch (\Throwable $e) {
             return null;
         }

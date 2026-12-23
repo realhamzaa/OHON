@@ -21,6 +21,11 @@ class SetupOhon extends Command
 
     public function handle(): int
     {
+        if (Organization::withTrashed()->exists()) {
+            $this->error('OHON already has an organization.');
+
+            return self::FAILURE;
+        }
         $email = mb_strtolower($this->argument('email'));
         if (User::where('email', $email)->exists()) {
             $this->error('A user with this email already exists.');
@@ -41,6 +46,12 @@ class SetupOhon extends Command
         }
 
         DB::transaction(function () use ($email, $password, $username) {
+            if (DB::getDriverName() === 'pgsql') {
+                DB::statement('LOCK TABLE organizations IN SHARE ROW EXCLUSIVE MODE');
+            }
+            if (Organization::withTrashed()->exists()) {
+                throw new \RuntimeException('OHON already has an organization.');
+            }
             $org = Organization::create(['name' => $this->option('org'), 'slug' => Str::slug($this->option('org')).'-'.Str::lower(Str::random(4))]);
             Center::create(['organization_id' => $org->id, 'name' => $this->option('center'), 'code' => 'C1']);
             $role = Role::create(['organization_id' => $org->id, 'name' => 'Organization Admin', 'slug' => 'org-admin']);

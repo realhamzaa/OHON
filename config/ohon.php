@@ -1,6 +1,8 @@
 <?php
 
 return [
+    'timezone' => env('OHON_TIMEZONE', 'Asia/Hebron'),
+    'organization_id' => env('OHON_ORGANIZATION_ID'),
     // Name of this server in a future central/center sync setup. See docs/SYNC-DESIGN.md.
     'node_id' => env('OHON_NODE_ID', 'central'),
 

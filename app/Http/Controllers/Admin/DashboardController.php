@@ -3,7 +3,7 @@
 namespace App\Http\Controllers\Admin;
 
 use App\Modules\Access\Services\AccessService;
-use App\Modules\Imports\Services\Csv;
+use App\Modules\Imports\Services\ExportData;
 use App\Modules\Reports\Services\ReportService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -43,14 +43,23 @@ class DashboardController extends AdminController
     {
         abort_unless(isset(ReportService::REPORTS[$key]), 404);
         $org = $this->allow($r, ReportService::REPORTS[$key]['perm']);
-        $filters = $r->only(['campaign_id', 'national_id', 'from', 'to', 'action']);
-        $rep = $this->reports->run($key, $org, $filters);
+        $r->validate(['campaign_id'=>'nullable|uuid','area_id'=>'nullable|uuid','from' => 'nullable|date_format:Y-m-d',
+            'to' => ['nullable', 'date_format:Y-m-d', \Illuminate\Validation\Rule::when($r->filled('from'), 'after_or_equal:from')]]);
+        $filters = $r->only(['campaign_id', 'area_id', 'national_id', 'from', 'to', 'action']);
+        $run = $filters;
+        if (in_array($key, ['stock', 'movements'], true)) {
+            // Warehouse limits come from the server, never from the request.
+            $run['_warehouses'] = app(\App\Modules\Inventory\Services\InventoryService::class)->accessibleWarehouseIds($org, $r->user());
+        }
+        $rep = $this->reports->run($key, $org, $run);
 
         if ($r->query('format') === 'csv') {
-            return response(Csv::build($rep['columns'], $rep['rows']), 200, ['Content-Type' => 'text/csv; charset=UTF-8', 'Content-Disposition' => 'attachment; filename="report-' . $key . '.csv"']);
+            return app(ExportData::class)->sendPrepared('report', ['report_key' => $key] + $filters, 'report-'.$key, $rep['columns'], $rep['rows']);
         }
 
         return view('admin.reports.show', ['canDoc' => app(AccessService::class)->can($r->user(), $org, 'documents.manage'), 'key' => $key, 'rep' => $rep, 'filters' => $filters,
+            'centerAreas' => $key === 'centers' ? \App\Modules\Geo\Models\Area::where('organization_id',$org)
+                ->whereIn('id',DB::table('centers')->where('organization_id',$org)->whereNull('deleted_at')->select('area_id'))->orderBy('name')->get()->mapWithKeys(fn ($area)=>[$area->id=>$area->displayName()])->all() : [],
             'campaigns' => DB::table('campaigns')->where('organization_id', $org)->whereNull('deleted_at')->orderBy('name')->get()]);
     }
 

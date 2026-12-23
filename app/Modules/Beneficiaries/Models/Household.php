@@ -13,12 +13,27 @@ class Household extends Model
 {
     use HasUuids, SoftDeletes;
 
-    protected $fillable = ['organization_id', 'code', 'is_active'];
+    protected $fillable = ['organization_id', 'code', 'name', 'phone', 'is_active'];
 
     protected $casts = ['is_active' => 'boolean'];
 
     public function members(): HasMany { return $this->hasMany(HouseholdMember::class); }
     public function currentMembers(): HasMany { return $this->hasMany(HouseholdMember::class)->whereNull('left_at'); }
+    public function headMembership(): \Illuminate\Database\Eloquent\Relations\HasOne
+    {
+        return $this->hasOne(HouseholdMember::class)->whereNull('left_at')->where('is_head', true);
+    }
+
+    public function residents(): HasMany
+    {
+        return $this->hasMany(HouseholdResident::class);
+    }
+
+    public function currentResidents(): HasMany
+    {
+        return $this->residents()->whereNull('left_at');
+    }
+
     public function addresses(): HasMany { return $this->hasMany(HouseholdAddress::class); }
     public function currentAddress()
     {

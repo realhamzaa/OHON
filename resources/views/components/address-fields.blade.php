@@ -1,40 +1,25 @@
-@props(['cities', 'neighborhoods', 'centers' => [], 'cityId' => null, 'neighborhoodId' => null, 'line' => null, 'uid' => 'addr'])
-<div class="space-y-3" data-address="{{ $uid }}">
-    <div class="grid gap-3 sm:grid-cols-2">
-        <div>
-            <label for="{{ $uid }}-city" class="mb-1 block text-sm font-medium">١. المدينة / المنطقة</label>
-            <select id="{{ $uid }}-city" name="city_id" class="w-full">
-                <option value="">-- اختر --</option>
-                @foreach ($cities as $c)<option value="{{ $c->id }}" @selected(old('city_id', $cityId) === $c->id)>{{ $c->name }}</option>@endforeach
-            </select>
+@props(['nodes', 'path' => [], 'line' => null, 'uid' => 'addr', 'name' => 'geo_path', 'withLine' => true, 'lineRequired' => false, 'required' => false])
+@php
+    $selected = old(str_replace(['[', ']'], ['.', ''], $name), $path) ?: [];
+    $levels = max(1, $nodes->max('depth') ?: 1);
+@endphp
+<div class="space-y-3" data-geography>
+    @if ($nodes->isNotEmpty())
+        <div class="grid gap-3 sm:grid-cols-3">
+            @for ($depth = 1; $depth <= $levels; $depth++)
+                <div data-geo-step @if ($depth > 1 && !isset($selected[$depth - 2])) hidden @endif>
+                    <label for="{{ $uid }}-{{ $depth }}" data-geo-label class="mb-1 block text-sm font-medium">{{ $depth === 1 ? __('الموقع') : __('موقع فرعي') }}</label>
+                    <select id="{{ $uid }}-{{ $depth }}" name="{{ $name }}[]" class="w-full" @required($depth === 1 && $required)>
+                        <option value="">{{ __('اختر') }}</option>
+                        @foreach ($nodes->where('depth', $depth) as $node)
+                            <option value="{{ $node['id'] }}" data-parent="{{ $node['parent'] }}" data-level="{{ $node['level'] }}" @selected(($selected[$depth - 1] ?? null) === $node['id'])>{{ $node['name'] }}</option>
+                        @endforeach
+                    </select>
+                </div>
+            @endfor
         </div>
-        <div>
-            <label for="{{ $uid }}-nbh" class="mb-1 block text-sm font-medium">٢. الحي</label>
-            <select id="{{ $uid }}-nbh" name="neighborhood_id" class="w-full">
-                <option value="">-- اختر --</option>
-                @foreach ($neighborhoods as $n)<option value="{{ $n->id }}" data-parent="{{ $n->parent_id }}" @selected(old('neighborhood_id', $neighborhoodId) === $n->id)>{{ $n->name }}</option>@endforeach
-            </select>
-        </div>
-    </div>
-    <div>
-        <label for="{{ $uid }}-line" class="mb-1 block text-sm font-medium">٣. أقرب معلم أو مركز</label>
-        <input id="{{ $uid }}-line" name="address_line" value="{{ old('address_line', $line) }}" list="{{ $uid }}-centers" placeholder="مثال: بجوار مسجد ... أو مركز ..." class="w-full">
-        <datalist id="{{ $uid }}-centers">@foreach ($centers as $c)<option value="{{ $c->name }}">@endforeach</datalist>
-    </div>
+    @endif
+    @if ($withLine)
+        <x-field name="address_line" :id="$uid.'-line'" :required="$lineRequired" :label="__('العنوان التفصيلي')" :value="$line" maxlength="500" />
+    @endif
 </div>
-<script>
-(function () {
-    var root = document.querySelector('[data-address="{{ $uid }}"]');
-    var city = root.querySelector('select[name=city_id]'), nbh = root.querySelector('select[name=neighborhood_id]');
-    function filter() {
-        Array.prototype.forEach.call(nbh.options, function (o) {
-            if (!o.value) return;
-            var show = !city.value || o.dataset.parent === city.value;
-            o.hidden = !show; o.disabled = !show;
-            if (!show && o.selected) nbh.value = '';
-        });
-    }
-    city.addEventListener('change', filter);
-    filter();
-})();
-</script>

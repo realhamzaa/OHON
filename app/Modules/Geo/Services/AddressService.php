@@ -26,6 +26,55 @@ class AddressService
         return ['cities' => $cities, 'neighborhoods' => $all->whereIn('parent_id', $cityIds)->values()];
     }
 
+    public function tree(string $org): \Illuminate\Support\Collection
+    {
+        $areas = Area::where('organization_id', $org)->where('is_active', true)->whereNull('merged_into_id')
+            ->orderBy('name')->orderBy('id')->get()->groupBy(fn ($area) => $area->parent_id ?? '');
+        $labels = app(AreaService::class)->levels($org);
+        $nodes = collect();
+        $stack = [['', 1]];
+        while ($stack) {
+            [$parent, $depth] = array_pop($stack);
+            foreach ($areas->get($parent, []) as $area) {
+                $label = $labels[$area->level] ?? ['name' => $area->level];
+                $nodes->push(['id' => $area->id, 'parent' => $parent, 'depth' => $depth, 'name' => $area->displayName(),
+                    'level' => app()->isLocale('en') ? ($label['name_en'] ?? __($label['name'])) : $label['name']]);
+                $stack[] = [$area->id, $depth + 1];
+            }
+        }
+
+        return $nodes;
+    }
+
+    public function path(string $org, ?string $id, bool $activeOnly = true): array
+    {
+        $path = [];
+        while ($id && ! in_array($id, $path, true)) {
+            $area = Area::where('organization_id', $org)->find($id);
+            if (!$area || ($activeOnly && (!$area->is_active || $area->merged_into_id))) {
+                return [];
+            }
+            $path[] = $id;
+            $id = $area->parent_id;
+        }
+
+        return $id === null ? array_reverse($path) : [];
+    }
+
+    public function resolvePath(string $org, array $input, string $field = 'geo_path'): ?Area
+    {
+        $path = array_values(array_filter($input, fn ($value) => $value !== null && $value !== ''));
+        if (!$path) {
+            return null;
+        }
+        $leaf = end($path);
+        if (!is_string($leaf) || !\Illuminate\Support\Str::isUuid($leaf) || $this->path($org, $leaf) !== $path) {
+            throw ValidationException::withMessages([$field => __('اختر موقعًا نشطًا من التسلسل الجغرافي الصحيح.')]);
+        }
+
+        return Area::where('organization_id', $org)->findOrFail($leaf);
+    }
+
     /** Pick the stored area from the form: neighborhood, else city, else a legacy single area_id. */
     public function resolveArea(string $org, ?string $cityId, ?string $neighborhoodId, ?string $areaId = null): ?Area
     {
@@ -64,19 +113,26 @@ class AddressService
         }
         foreach ($nodes as $idx => $n) {
             if ($n->level === 'city') {
-                return ['city' => $n->name, 'neighborhood' => $idx > 0 ? $nodes[$idx - 1]->name : null];
+                return ['city' => $n->displayName(), 'neighborhood' => $idx > 0 ? $nodes[$idx - 1]->displayName() : null];
             }
         }
 
-        return ['city' => $nodes[0]->name, 'neighborhood' => null];
+        return ['city' => $nodes[0]->displayName(), 'neighborhood' => null];
     }
 
-    /** "city › neighborhood › landmark" */
+    /** Display the saved hierarchy and the optional detailed address. */
     public function label(?string $areaId, ?string $landmark): string
     {
-        $p = $this->parts($areaId);
+        $area = $areaId ? Area::find($areaId) : null;
+        $path = $area ? $this->path($area->organization_id, $area->id, activeOnly: false) : [];
+        $locations = Area::whereKey($path)->get()->keyBy('id');
+        $parts = array_map(fn ($id) => $locations->get($id)?->displayName(), $path);
+        if (!$parts && $area) {
+            $parts[] = $area->displayName();
+        }
+        $parts[] = trim((string) $landmark);
 
-        return implode(' › ', array_filter([$p['city'], $p['neighborhood'], $landmark ? trim($landmark) : null], fn ($x) => $x !== null && $x !== ''));
+        return implode(' › ', array_filter($parts, fn ($value) => $value !== null && $value !== ''));
     }
 
     /** Names typed in a file: returns [area|null, error|null]. */
@@ -100,7 +156,7 @@ class AddressService
     }
 
     /** beneficiary_id => ['city','neighborhood','landmark'] for current addresses of the organization (own address, else household). */
-    public function effectiveMap(string $org): array
+    public function effectiveMap(string $org, ?array $beneficiaryIds = null): array
     {
         $areas = Area::where('organization_id', $org)->get(['id', 'name', 'level', 'parent_id'])->keyBy('id');
         $partsOf = function (?string $id) use ($areas) {
@@ -119,13 +175,14 @@ class AddressService
 
         $house = DB::table('household_members')->join('household_addresses', 'household_addresses.household_id', '=', 'household_members.household_id')
             ->where('household_members.organization_id', $org)->whereNull('household_members.left_at')->whereNull('household_addresses.valid_to')
+            ->when($beneficiaryIds !== null, fn ($query) => $query->whereIn('household_members.beneficiary_id', $beneficiaryIds))
             ->get(['household_members.beneficiary_id as b', 'household_addresses.area_id as a', 'household_addresses.address_line as l'])->keyBy('b');
         $map = [];
         foreach ($house as $b => $row) {
             [$c, $n] = $partsOf($row->a);
             $map[$b] = ['city' => $c, 'neighborhood' => $n, 'landmark' => (string) $row->l];
         }
-        foreach (DB::table('beneficiaries')->where('organization_id', $org)->where(fn ($q) => $q->whereNotNull('override_area_id')->orWhereNotNull('override_address_line'))
+        foreach (DB::table('beneficiaries')->where('organization_id', $org)->when($beneficiaryIds !== null, fn ($query) => $query->whereIn('id', $beneficiaryIds))->where(fn ($q) => $q->whereNotNull('override_area_id')->orWhereNotNull('override_address_line'))
             ->get(['id', 'override_area_id as a', 'override_address_line as l']) as $row) {
             [$c, $n] = $partsOf($row->a);
             $map[$row->id] = ['city' => $c, 'neighborhood' => $n, 'landmark' => (string) $row->l];

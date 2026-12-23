@@ -8,17 +8,132 @@ use App\Modules\Beneficiaries\Models\Beneficiary;
 use App\Modules\Beneficiaries\Models\Household;
 use App\Modules\Beneficiaries\Models\HouseholdAddress;
 use App\Modules\Beneficiaries\Models\HouseholdMember;
+use App\Modules\Beneficiaries\Models\HouseholdResident;
 use App\Modules\Geo\Models\Area;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 use InvalidArgumentException;
 
 class HouseholdService
 {
     public function __construct(private AccessService $audit = new AccessService()) {}
 
-    public function create(string $organizationId, string $code): Household
+    public function create(string $organizationId, ?string $code = null): Household
     {
-        return Household::create(['organization_id' => $organizationId, 'code' => $code]);
+        return DB::transaction(fn () => Household::create([
+            'organization_id' => $organizationId,
+            'code' => $code ?? app(\App\Modules\Core\Services\PublicReference::class)->next($organizationId, 'household'),
+        ]));
+    }
+
+    public function forBeneficiary(Beneficiary $beneficiary, ?User $actor): Household
+    {
+        return DB::transaction(function () use ($beneficiary, $actor) {
+            $org = $beneficiary->organization_id;
+            \App\Modules\Core\Models\Organization::whereKey($org)->lockForUpdate()->firstOrFail();
+            $beneficiary = Beneficiary::whereKey($beneficiary->id)->lockForUpdate()->firstOrFail();
+            $membership = $beneficiary->currentMembership()->first();
+            if ($membership && ! ($beneficiary->marital_status === 'married' && $this->fatherLivesIn($beneficiary, $membership->household_id))) {
+                return $membership->household;
+            }
+            $family = $this->create($org);
+            if ($membership) {
+                $this->transfer($beneficiary, $family, $actor);
+                $this->moveLinkedFamily($beneficiary, $membership->household_id, $family, $actor);
+            } else {
+                $this->addMember($family, $beneficiary, true, actor: $actor);
+            }
+
+            return $family;
+        }, 3);
+    }
+
+    public function separateIfSharingFather(Beneficiary $beneficiary, ?User $actor): void
+    {
+        if ($beneficiary->marital_status !== 'married') {
+            return;
+        }
+        DB::transaction(function () use ($beneficiary, $actor) {
+            $org = $beneficiary->organization_id;
+            \App\Modules\Core\Models\Organization::whereKey($org)->lockForUpdate()->firstOrFail();
+            $beneficiary = Beneficiary::whereKey($beneficiary->id)->lockForUpdate()->firstOrFail();
+            $membership = $beneficiary->currentMembership()->first();
+            if ($beneficiary->marital_status !== 'married' || !$membership) {
+                return;
+            }
+            $origin = DB::table('beneficiary_kinships as k')
+                ->join('household_members as m', 'm.beneficiary_id', '=', 'k.relative_id')
+                ->where('k.organization_id', $org)->where('m.organization_id', $org)
+                ->where('k.beneficiary_id', $beneficiary->id)->where('k.kind', 'father')->whereNull('m.left_at')
+                ->value('m.household_id');
+            if ($origin === $membership->household_id) {
+                $this->forBeneficiary($beneficiary, $actor);
+            } elseif ($origin && $membership->is_head && $membership->household) {
+                $this->moveLinkedFamily($beneficiary, $origin, $membership->household, $actor);
+            }
+        }, 3);
+    }
+
+    private function moveLinkedFamily(Beneficiary $parent, string $origin, Household $destination, ?User $actor): void
+    {
+        $edges = DB::table('beneficiary_kinships')->where('organization_id', $parent->organization_id);
+        $spouse = (clone $edges)->where('beneficiary_id', $parent->id)->where('kind', 'spouse')->value('relative_id');
+        $children = (clone $edges)->where('relative_id', $parent->id)->whereIn('kind', ['father','mother'])->pluck('beneficiary_id');
+        $members = HouseholdMember::where('organization_id', $parent->organization_id)->where('household_id', $origin)
+            ->whereNull('left_at')->where('is_head', false)->whereIn('beneficiary_id', $children->push($spouse)->filter())
+            ->with('beneficiary')->orderBy('id')->get();
+        foreach ($members as $member) {
+            $relative = $member->beneficiary;
+            if (!$relative || !$relative->is_active || ($relative->id !== $spouse && $relative->marital_status === 'married')) {
+                continue;
+            }
+            $relationship = $relative->id === $spouse
+                ? ($parent->gender === 'female' || $relative->gender === 'male' ? 'husband' : 'wife')
+                : match ($relative->gender) {
+                    'female' => 'daughter', 'male' => 'son', default => 'other',
+                };
+            $this->transfer($relative, $destination, $actor, $relationship);
+        }
+
+        $residents = HouseholdResident::where('organization_id', $parent->organization_id)->where('household_id', $origin)
+            ->where('parent_beneficiary_id', $parent->id)->whereNull('left_at')->lockForUpdate()->get();
+        foreach ($residents as $resident) {
+            $copy = $resident->replicate();
+            $resident->update(['left_at' => now()]);
+            $copy->household_id = $destination->id;
+            $copy->relationship = match ($resident->gender) {
+                'female' => 'daughter', 'male' => 'son', default => 'other',
+            };
+            $copy->save();
+            $this->audit->audit($actor, $destination->organization_id, 'household.resident_transferred', 'Household', $destination->id,
+                ['household_id' => $origin, 'resident_id' => $resident->id], ['resident_id' => $copy->id]);
+        }
+    }
+
+    private function fatherLivesIn(Beneficiary $beneficiary, string $householdId): bool
+    {
+        return DB::table('beneficiary_kinships as k')
+            ->join('household_members as m', 'm.beneficiary_id', '=', 'k.relative_id')
+            ->where('k.organization_id', $beneficiary->organization_id)->where('m.organization_id', $beneficiary->organization_id)
+            ->where('k.beneficiary_id', $beneficiary->id)->where('k.kind', 'father')
+            ->where('m.household_id', $householdId)->whereNull('m.left_at')->exists();
+    }
+
+    private function ensureSeparateHousehold(Beneficiary $beneficiary, Household $household): void
+    {
+        if ($beneficiary->marital_status === 'married' && $this->fatherLivesIn($beneficiary, $household->id)) {
+            throw ValidationException::withMessages(['national_id' => 'للمستفيد المتزوج أسرة مستقلة عن أسرة الأب.']);
+        }
+
+        $marriedChildPresent = DB::table('beneficiary_kinships as k')
+            ->join('household_members as m', 'm.beneficiary_id', '=', 'k.beneficiary_id')
+            ->join('beneficiaries as b', 'b.id', '=', 'k.beneficiary_id')
+            ->where('k.organization_id', $beneficiary->organization_id)->where('m.organization_id', $beneficiary->organization_id)
+            ->where('k.relative_id', $beneficiary->id)->where('k.kind', 'father')->where('b.marital_status', 'married')
+            ->where('m.household_id', $household->id)->whereNull('m.left_at')->exists();
+        if ($marriedChildPresent) {
+            throw ValidationException::withMessages(['national_id' => 'للأب أسرة مستقلة عن أسرة ابنه أو ابنته المتزوجة.']);
+        }
     }
 
     private function sameOrg(string $orgId, ...$models): void
@@ -36,12 +151,17 @@ class HouseholdService
         $this->sameOrg($h->organization_id, $b);
 
         return DB::transaction(function () use ($h, $b, $head, $relationship, $actor) {
+            \App\Modules\Core\Models\Organization::whereKey($h->organization_id)->lockForUpdate()->firstOrFail();
+            $b = Beneficiary::whereKey($b->id)->lockForUpdate()->firstOrFail();
+            Household::whereKey($h->id)->lockForUpdate()->firstOrFail();
+            $this->ensureSeparateHousehold($b, $h);
             if (HouseholdMember::where('beneficiary_id', $b->id)->whereNull('left_at')->lockForUpdate()->exists()) {
-                throw new InvalidArgumentException('Beneficiary already belongs to a household. Use transfer.');
+                throw ValidationException::withMessages(['national_id' => 'المستفيد عضو حالي في أسرة.']);
             }
             if ($head) {
                 $this->clearHead($h);
             }
+            $head = $head || ! $h->currentMembers()->where('is_head', true)->exists();
             $m = HouseholdMember::create([
                 'organization_id' => $h->organization_id,
                 'household_id' => $h->id,
@@ -57,23 +177,33 @@ class HouseholdService
     }
 
     /** Move a beneficiary to another household. The old membership is closed, not deleted. */
-    public function transfer(Beneficiary $b, Household $to, ?User $actor = null): HouseholdMember
+    public function transfer(Beneficiary $b, Household $to, ?User $actor = null, ?string $relationship = null): HouseholdMember
     {
         $this->sameOrg($to->organization_id, $b);
 
-        return DB::transaction(function () use ($b, $to, $actor) {
-            $current = HouseholdMember::where('beneficiary_id', $b->id)->whereNull('left_at')->lockForUpdate()->first();
+        return DB::transaction(function () use ($b, $to, $actor, $relationship) {
+            \App\Modules\Core\Models\Organization::whereKey($to->organization_id)->lockForUpdate()->firstOrFail();
+            $b = Beneficiary::whereKey($b->id)->lockForUpdate()->firstOrFail();
+            $active = HouseholdMember::where('beneficiary_id', $b->id)->whereNull('left_at');
+            $source = (clone $active)->value('household_id');
+            Household::whereKey(array_values(array_filter([$source, $to->id])))->orderBy('id')->lockForUpdate()->get();
+            $current = $active->first();
             if ($current && $current->household_id === $to->id) {
                 return $current;
             }
+            $this->ensureSeparateHousehold($b, $to);
             $from = $current?->household_id;
-            $current?->update(['left_at' => now(), 'is_head' => false]);
+            if ($current) {
+                $this->ensureReplacement($current);
+                $current->update(['left_at' => now()]);
+            }
 
             $m = HouseholdMember::create([
                 'organization_id' => $to->organization_id,
                 'household_id' => $to->id,
                 'beneficiary_id' => $b->id,
-                'is_head' => false,
+                'relationship' => $relationship,
+                'is_head' => ! $to->currentMembers()->where('is_head', true)->exists(),
                 'joined_at' => now(),
             ]);
             $this->audit->audit($actor, $to->organization_id, 'household.member_transferred', 'Beneficiary', $b->id, ['household_id' => $from], ['household_id' => $to->id]);
@@ -82,23 +212,43 @@ class HouseholdService
         });
     }
 
-    public function removeMember(Beneficiary $b, ?User $actor = null): void
+    public function removeMember(Beneficiary $b, ?User $actor = null, ?string $expectedHousehold = null): void
     {
-        DB::transaction(function () use ($b, $actor) {
-            $m = HouseholdMember::where('beneficiary_id', $b->id)->whereNull('left_at')->lockForUpdate()->first();
-            if ($m) {
-                $m->update(['left_at' => now(), 'is_head' => false]);
+        DB::transaction(function () use ($b, $actor, $expectedHousehold) {
+            Beneficiary::whereKey($b->id)->lockForUpdate()->firstOrFail();
+            $active = HouseholdMember::where('beneficiary_id', $b->id)->whereNull('left_at');
+            $household = (clone $active)->value('household_id');
+            if ($expectedHousehold !== null && $household !== $expectedHousehold) {
+                throw ValidationException::withMessages(['member' => 'تغيّرت عضوية هذا المستفيد. حدّث صفحة الأسرة.']);
+            }
+            if ($household) {
+                Household::whereKey($household)->lockForUpdate()->firstOrFail();
+                $m = $active->firstOrFail();
+                $this->ensureReplacement($m);
+                $m->update(['left_at' => now()]);
                 $this->audit->audit($actor, $b->organization_id, 'household.member_removed', 'Beneficiary', $b->id, ['household_id' => $m->household_id], null);
             }
         });
     }
 
+    private function ensureReplacement(HouseholdMember $membership): void
+    {
+        if ($membership->is_head && HouseholdMember::where('household_id', $membership->household_id)
+            ->whereNull('left_at')->where('id', '!=', $membership->id)->exists()) {
+            throw ValidationException::withMessages(['member' => 'عيّن ربًا آخر قبل نقل رب الأسرة أو إزالته.']);
+        }
+    }
+
     public function setHead(Household $h, Beneficiary $b, ?User $actor = null): void
     {
         DB::transaction(function () use ($h, $b, $actor) {
+            Household::whereKey($h->id)->lockForUpdate()->firstOrFail();
             $m = HouseholdMember::where('household_id', $h->id)->where('beneficiary_id', $b->id)->whereNull('left_at')->lockForUpdate()->first();
             if (! $m) {
                 throw new InvalidArgumentException('Beneficiary is not a current member of this household.');
+            }
+            if ($m->is_head) {
+                return;
             }
             $this->clearHead($h);
             $m->update(['is_head' => true]);
@@ -117,14 +267,16 @@ class HouseholdService
         $this->sameOrg($h->organization_id, $area);
 
         return DB::transaction(function () use ($h, $area, $line, $actor) {
-            $old = HouseholdAddress::where('household_id', $h->id)->whereNull('valid_to')->lockForUpdate()->first();
-            $old?->update(['valid_to' => now()]);
+            Household::whereKey($h->id)->lockForUpdate()->firstOrFail();
+            $old = HouseholdAddress::where('household_id', $h->id)->whereNull('valid_to')->first();
+            $changedAt = now();
+            $old?->update(['valid_to' => $changedAt]);
             $new = HouseholdAddress::create([
                 'organization_id' => $h->organization_id,
                 'household_id' => $h->id,
                 'area_id' => $area?->id,
                 'address_line' => $line,
-                'valid_from' => now(),
+                'valid_from' => $changedAt,
             ]);
             $this->audit->audit($actor, $h->organization_id, 'household.address_changed', 'Household', $h->id, $old?->only(['area_id', 'address_line']), $new->only(['area_id', 'address_line']));
 

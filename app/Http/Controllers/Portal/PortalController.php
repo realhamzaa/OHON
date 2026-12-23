@@ -26,7 +26,7 @@ class PortalController extends Controller
     {
         $org = $this->org();
 
-        return view('portal.form', ['addr' => app(AddressService::class)->options($org), 'centers' => DB::table('centers')->where('organization_id', $org)->orderBy('name')->get(['name'])]);
+        return view('portal.form', ['geoNodes' => app(AddressService::class)->tree($org)]);
     }
 
     public function submit(Request $r)
@@ -42,6 +42,7 @@ class PortalController extends Controller
             'phone' => 'required|string|max:30',
             'gender' => 'nullable|in:male,female',
             'date_of_birth' => 'nullable|date|before:tomorrow',
+            'geo_path' => 'nullable|array|max:50', 'geo_path.*' => 'nullable|uuid',
             'city_id' => 'nullable|uuid',
             'neighborhood_id' => 'nullable|uuid',
             'address_line' => 'nullable|string|max:500',
@@ -72,8 +73,13 @@ class PortalController extends Controller
         $info = null;
         $searched = false;
         if ($r->isMethod('post')) {
-            $d = $r->validate(['national_id' => 'required|string|max:30', 'phone' => 'required|string|max:30'], ['required' => 'حقل :attribute مطلوب.'], ['national_id' => 'رقم الهوية', 'phone' => 'رقم الهاتف']);
-            $info = $this->svc->lookup($this->org(), $d['national_id'], $d['phone']);
+            abort_unless($r->isSecure() || in_array($r->ip(),['127.0.0.1','::1'],true),403);
+            $validator = \Illuminate\Support\Facades\Validator::make($r->only('national_id','phone','birth'),
+                ['national_id'=>'required|string|max:30','phone'=>'required|string|max:30','birth'=>'required|date_format:Y-m-d']);
+            if (!$validator->fails()) {
+                $data = $validator->validated();
+                $info = $this->svc->lookup($this->org(),$data['national_id'],$data['phone'],$data['birth'],(string) $r->ip());
+            }
             $searched = true;
         }
 

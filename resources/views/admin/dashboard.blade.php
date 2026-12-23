@@ -1,46 +1,90 @@
 @extends('layouts.app')
-@section('title', 'لوحة التحكم')
+@section('title', __('لوحة التحكم'))
 @section('width', 'max-w-6xl')
 @section('content')
-<div class="mb-6 flex flex-wrap items-end justify-between gap-2">
-    <div>
-        <h1>أهلاً {{ auth()->user()->name }}</h1>
-        <p class="text-slate-500">ملخص سريع لما يحدث الآن</p>
-    </div>
-    <details class="relative">
-        <summary class="btn btn-light btn-sm cursor-pointer">تخصيص اللوحة</summary>
-        <form method="POST" action="{{ route('admin.dashboard.widgets') }}" class="card absolute end-0 z-20 mt-2 w-64 space-y-2 shadow-xl">
-            @csrf
-            @foreach ($widgets as $key => $w)
-                <label class="flex items-center gap-2"><input type="checkbox" name="visible[]" value="{{ $key }}" @checked(! in_array($key, $hidden, true))> {{ $w['title'] }}</label>
-            @endforeach
-            <button class="btn btn-primary btn-sm w-full">حفظ</button>
-        </form>
-    </details>
+@php
+    $shown = array_diff_key($widgets, array_flip($hidden));
+    $people = $shown['beneficiaries']['data'] ?? [];
+    $pending = $shown['approvals']['data']['قيد الانتظار'] ?? null;
+    $activeLabel = \App\Support\Labels::get(\App\Support\Labels::CAMPAIGN, 'active');
+@endphp
+<x-page-heading :title="__('لوحة التحكم')" :description="__('أهلاً').' '.auth()->user()->name">
+    <x-slot:actions>
+        <details class="dashboard-custom" data-dropdown>
+            <summary class="btn btn-light">{{ __('تخصيص اللوحة') }}</summary>
+            <form method="POST" action="{{ route('admin.dashboard.widgets') }}" class="card space-y-2">
+                @csrf
+                @foreach ($widgets as $key => $widget)
+                    <label class="flex items-center gap-2"><input type="checkbox" name="visible[]" value="{{ $key }}" @checked(!in_array($key, $hidden, true))> {{ \App\Support\LocalizedText::display($widget['title']) }}</label>
+                @endforeach
+                <button class="btn btn-primary btn-sm w-full">{{ __('حفظ') }}</button>
+            </form>
+        </details>
+    </x-slot:actions>
+</x-page-heading>
+@if ($people || isset($shown['campaigns']) || $pending !== null)
+<div class="metric-grid">
+    @if ($people)
+        <x-metric :label="__('المستفيدون')" :value="number_format($people['المستفيدون'])" tone="strong" mark="◎" />
+        <x-metric :label="__('الأسر')" :value="number_format($people['الأسر'])" mark="⌂" />
+    @endif
+    @if (isset($shown['campaigns']))
+        <x-metric :label="__('الحملات النشطة')" :value="number_format($shown['campaigns']['data'][$activeLabel] ?? 0)" mark="⚑" />
+    @endif
+    @if ($pending !== null)
+        <x-metric :label="__('موافقات بانتظارك')" :value="number_format($pending)" tone="alert" mark="✓" />
+    @endif
 </div>
-
-<div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-    @foreach ($widgets as $key => $w)
-        @continue(in_array($key, $hidden, true))
+@endif
+<div class="dashboard-layout">
+    @if (isset($shown['progress']))
         <section class="card">
-            <h2 class="mb-3 text-slate-700">{{ $w['title'] }}</h2>
-            @isset($w['data'])
-                @if (count($w['data']))
-                    <div class="grid grid-cols-2 gap-3">
-                        @foreach ($w['data'] as $label => $n)
-                            <div class="rounded-lg bg-slate-50 p-3"><div class="stat">{{ $n }}</div><div class="text-sm text-slate-600">{{ $label }}</div></div>
-                        @endforeach
+            <div class="panel-heading"><h2>{{ \App\Support\LocalizedText::display($shown['progress']['title']) }}</h2><a href="{{ route('admin.campaigns.index') }}">{{ __('الحملات') }}</a></div>
+            <div class="space-y-3">
+                @forelse ($shown['progress']['rows'] as [$name, $value])
+                    @php([$count, $total] = array_map('intval', explode('/', $value)))
+                    <div>
+                        <div class="flex items-center justify-between gap-2"><bdi>{{ $name }}</bdi><bdi class="text-sm tabular-nums">{{ $value }}</bdi></div>
+                        <progress class="dashboard-progress" max="{{ max(1, $total) }}" value="{{ $count }}" aria-label="{{ $name }}"></progress>
                     </div>
-                @else
-                    <p class="empty !p-3">لا توجد بيانات بعد.</p>
-                @endif
-            @else
-                @forelse ($w['rows'] as $row)
-                    <div class="flex items-center justify-between border-b border-slate-100 py-2 last:border-0"><span>{{ $row[0] }}</span><b class="text-emerald-800">{{ $row[1] }}</b></div>
                 @empty
-                    <p class="empty !p-3">لا توجد بيانات بعد.</p>
+                    <x-empty>{{ __('لا توجد بيانات بعد.') }}</x-empty>
                 @endforelse
-            @endisset
+            </div>
+        </section>
+    @endif
+    @if (isset($shown['recent']))
+        <section class="card">
+            <div class="panel-heading"><h2>{{ __('آخر عمليات التسليم') }}</h2><a href="{{ route('admin.reports.show', 'delivery') }}">{{ __('التقارير') }}</a></div>
+            <ul class="panel-list">
+                @forelse ($shown['recent']['rows'] as [$date, $recipient])
+                    <li><bdi>{{ $recipient }}</bdi><time dir="ltr">{{ $date }}</time></li>
+                @empty
+                    <li><x-empty>{{ __('لا توجد بيانات بعد.') }}</x-empty></li>
+                @endforelse
+            </ul>
+        </section>
+    @endif
+    @foreach (['inventory', 'activity', 'centers', 'beneficiaries', 'campaigns', 'notifications'] as $key)
+        @continue(!isset($shown[$key]))
+        @php($widget = $shown[$key])
+        <section class="card">
+            <div class="panel-heading"><h2>{{ \App\Support\LocalizedText::display($widget['title']) }}</h2></div>
+            <div class="panel-list">
+                @isset($widget['data'])
+                    @forelse ($widget['data'] as $label => $value)
+                        <div><span>{{ \App\Support\LocalizedText::display($label) }}</span><strong class="tabular-nums">{{ number_format($value) }}</strong></div>
+                    @empty
+                        <x-empty>{{ __('لا توجد بيانات بعد.') }}</x-empty>
+                    @endforelse
+                @else
+                    @forelse ($widget['rows'] as [$label, $value])
+                        <div><bdi>{{ $label }}</bdi><bdi>{{ $value }}</bdi></div>
+                    @empty
+                        <x-empty>{{ __('لا توجد بيانات بعد.') }}</x-empty>
+                    @endforelse
+                @endisset
+            </div>
         </section>
     @endforeach
 </div>

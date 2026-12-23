@@ -33,13 +33,7 @@ class PortalService
     /** Which organization the public portal belongs to. */
     public function orgId(): ?string
     {
-        $slug = config('ohon.portal.org_slug');
-        if ($slug) {
-            return Organization::where('slug', $slug)->value('id');
-        }
-        $ids = Organization::limit(2)->pluck('id');
-
-        return $ids->count() === 1 ? $ids->first() : null;
+        return app(\App\Modules\Core\Services\CanonicalOrganization::class)->get()?->id;
     }
 
     public static function digits(?string $s): string
@@ -47,25 +41,27 @@ class PortalService
         return preg_replace('/\D+/', '', (string) $s);
     }
 
-    private static function samePhone(?string $a, ?string $b): bool
+    /** @return string tracking code */
+    public function submit(string $org, array $d, string $source, ?string $ip, array $registration = []): string
     {
-        $a = self::digits($a);
-        $b = self::digits($b);
+        return DB::transaction(function () use ($org,$d,$source,$ip,$registration) {
+            Organization::whereKey($org)->lockForUpdate()->firstOrFail();
 
-        return strlen($a) >= 7 && strlen($b) >= 7 && substr($a, -9) === substr($b, -9);
+            return $this->persist($org,$d,$source,$ip,$registration);
+        }, 3);
     }
 
-    /** @return string tracking code */
-    public function submit(string $org, array $d, string $source, ?string $ip): string
+    private function persist(string $org, array $d, string $source, ?string $ip, array $registration): string
     {
         $nid = BeneficiaryService::normalizeNationalId((string) $d['national_id']);
         if ($nid === '') {
             throw ValidationException::withMessages(['national_id' => 'رقم الهوية مطلوب.']);
         }
-        if (DB::table('portal_requests')->where('organization_id', $org)->where('national_id', $nid)->where('status', 'pending')->exists()) {
+        if ($this->hasPending($org,$nid,!empty($registration['verified_at']))) {
             throw ValidationException::withMessages(['national_id' => 'يوجد طلب قيد المراجعة بنفس رقم الهوية. انتظر قرار الموظف.']);
         }
-        $area = app(AddressService::class)->resolveArea($org, $d['city_id'] ?? null, $d['neighborhood_id'] ?? null);
+        $addresses = app(AddressService::class);
+        $area = $addresses->resolvePath($org, $d['geo_path'] ?? []) ?? $addresses->resolveArea($org, $d['city_id'] ?? null, $d['neighborhood_id'] ?? null);
         $alphabet = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
         do {
             $code = 'R-';
@@ -80,10 +76,16 @@ class PortalService
             'full_name' => trim($d['full_name']), 'phone' => $d['phone'] ?? null, 'gender' => $d['gender'] ?? null, 'date_of_birth' => $d['date_of_birth'] ?? null,
             'city_id' => $area && $area->level !== 'city' && $area->parent_id ? $area->parent_id : $area?->id, 'neighborhood_id' => $area && $area->level !== 'city' && $area->parent_id ? $area->id : null,
             'address_line' => ($d['address_line'] ?? null) ? trim($d['address_line']) : null, 'note' => $d['note'] ?? null, 'source' => $source, 'ip' => $ip, 'created_at' => now(), 'updated_at' => now(),
-        ]);
+        ] + $registration);
         $this->access->audit(null, $org, 'portal.request_submitted', 'PortalRequest', $id, null, ['type' => $d['type'], 'source' => $source]);
 
         return $code;
+    }
+
+    public function hasPending(string $org, string $identity, bool $verifiedUpdate = false): bool
+    {
+        return DB::table('portal_requests')->where('organization_id',$org)->where('national_id',$identity)->where('status','pending')
+            ->when($verifiedUpdate, fn ($q) => $q->where('type','update')->whereNotNull('verified_at'))->exists();
     }
 
     public function track(string $code, string $nid): ?object
@@ -97,11 +99,11 @@ class PortalService
             'note' => $row->status === 'rejected' ? $row->review_note : null];
     }
 
-    /** Limited view of the person's own record. Needs both national ID and a matching phone. Same answer for "no such person" and "wrong phone". */
-    public function lookup(string $org, string $nid, string $phone): ?array
+    /** Limited view after the same verification used by registration forms. */
+    public function lookup(string $org, string $nid, string $phone, string $birth, string $ip): ?array
     {
-        $b = Beneficiary::where('organization_id', $org)->where('national_id', BeneficiaryService::normalizeNationalId($nid))->first();
-        if (! $b || ! self::samePhone($b->phone, $phone)) {
+        $b = app(\App\Modules\Forms\BeneficiaryRegistration::class)->verify($org,$nid,$birth,$phone,$ip);
+        if (!$b) {
             return null;
         }
         $addr = app(HouseholdService::class)->effectiveAddress($b);
@@ -112,13 +114,26 @@ class PortalService
             'address' => app(AddressService::class)->label($addr['area_id'] ?? null, $addr['address_line'] ?? null), 'entitlements' => $ents->map(fn ($e) => [$e->name, $e->status])->all()];
     }
 
-    public function approve(string $org, string $id, ?User $actor): void
+    public function approve(string $org, string $id, ?User $actor, ?string $reason = null, bool $manualReview = false): void
     {
-        DB::transaction(function () use ($org, $id, $actor) {
+        DB::transaction(function () use ($org, $id, $actor, $reason, $manualReview) {
             $r = DB::table('portal_requests')->where('id', $id)->where('organization_id', $org)->lockForUpdate()->first();
             abort_unless($r, 404);
             if ($r->status !== 'pending') {
                 throw ValidationException::withMessages(['request' => 'تم البت في هذا الطلب مسبقاً.']);
+            }
+            if ($r->form_id) {
+                $registration = app(\App\Modules\Forms\BeneficiaryRegistration::class);
+                if ($manualReview) {
+                    $r = $registration->attestManualReview($r,$actor,$reason);
+                }
+                $b = $registration->apply($r,$actor);
+                $this->recordApproval($r,$b,$actor,$reason);
+
+                return;
+            }
+            if ($r->type === 'update' && (!$manualReview || blank($reason))) {
+                throw ValidationException::withMessages(['reason'=>__('اشرح طريقة التحقق اليدوي من الهوية.')]);
             }
             $svc = new BeneficiaryService();
             $data = array_filter(['full_name' => $r->full_name, 'phone' => $r->phone, 'gender' => $r->gender, 'date_of_birth' => $r->date_of_birth ? substr((string) $r->date_of_birth, 0, 10) : null], fn ($v) => $v !== null && $v !== '');
@@ -138,10 +153,17 @@ class PortalService
             if ($areaId || $r->address_line) {
                 app(HouseholdService::class)->setOverride($b, $areaId ? Area::where('organization_id', $org)->find($areaId) : null, $r->address_line);
             }
-            DB::table('portal_requests')->where('id', $id)->update(['status' => 'approved', 'reviewed_by' => $actor?->id, 'reviewed_at' => now(), 'beneficiary_id' => $b->id, 'updated_at' => now()]);
-            $this->access->audit($actor, $org, 'portal.request_approved', 'PortalRequest', $id, null, ['type' => $r->type, 'beneficiary_id' => $b->id]);
-            SyncOutbox::record($org, 'portal_request', $id, 'approved', ['beneficiary_id' => $b->id]);
+            $this->recordApproval($r,$b,$actor,$reason);
         });
+    }
+
+    private function recordApproval(object $request, Beneficiary $person, ?User $actor, ?string $reason): void
+    {
+        DB::table('portal_requests')->where('id',$request->id)->update(['status'=>'approved','reviewed_by'=>$actor?->id,
+            'reviewed_at'=>now(),'beneficiary_id'=>$person->id,'review_note'=>$reason,'updated_at'=>now()]);
+        $this->access->audit($actor,$request->organization_id,'portal.request_approved','PortalRequest',$request->id,null,
+            ['type'=>$request->type,'beneficiary_id'=>$person->id,'reason'=>$reason]);
+        SyncOutbox::record($request->organization_id,'portal_request',$request->id,'approved',['beneficiary_id'=>$person->id]);
     }
 
     public function reject(string $org, string $id, string $reason, ?User $actor): void

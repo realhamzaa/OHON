@@ -2,6 +2,9 @@
 
 namespace App\Http\Controllers\Admin;
 
+use App\Modules\Access\Services\EmployeeProfile;
+use App\Modules\Approvals\Services\OperationPolicies;
+use Illuminate\Support\Facades\Hash;
 use App\Models\User;
 use App\Modules\Access\Models\Membership;
 use App\Modules\Access\Services\AccessService;
@@ -21,7 +24,7 @@ class UserController extends AdminController
 
     private function member(Request $r, User $user): Membership
     {
-        $m = Membership::with('role')->where('organization_id', $this->orgId($r))->where('user_id', $user->id)->first();
+        $m = Membership::with('role')->where('organization_id', $this->orgId($r))->where('user_id', $user->id)->orderByRaw('center_id is null')->first();
         abort_unless($m, 404);
 
         return $m;
@@ -30,10 +33,20 @@ class UserController extends AdminController
     public function index(Request $r)
     {
         $org = $this->allow($r, 'users.manage');
-        $rows = Membership::with(['user', 'role', 'center'])->where('organization_id', $org)->get()->sortBy(fn ($m) => $m->user->name);
+        $filters = $r->validate(['q' => 'nullable|string|max:150', 'sort' => 'nullable|in:name,recent']);
+        $q = trim($filters['q'] ?? '');
+        $pattern = '%'.str_replace(['!', '%', '_'], ['!!', '!%', '!_'], mb_strtolower($q)).'%';
+        $rows = Membership::with(['user', 'role', 'center'])->join('users', 'users.id', '=', 'memberships.user_id')
+            ->where('memberships.organization_id', $org)
+            ->when($q !== '', fn ($query) => $query->where(fn ($match) => $match
+                ->whereRaw("lower(users.name) like ? escape '!'", [$pattern])
+                ->orWhereRaw("lower(users.username) like ? escape '!'", [$pattern])
+                ->orWhereRaw("lower(users.email) like ? escape '!'", [$pattern])))
+            ->when(($filters['sort'] ?? '') === 'recent', fn ($query) => $query->orderByRaw('users.last_login_at is null')->orderByDesc('users.last_login_at'))
+            ->orderBy('users.name')->orderBy('memberships.id')->simplePaginate(25, ['memberships.*'])->withQueryString();
 
         return view('admin.users.index', [
-            'rows' => $rows, 'templates' => RoleTemplates::TEMPLATES,
+            'rows' => $rows, 'templates' => RoleTemplates::TEMPLATES, 'organization'=>$org,
             'centers' => Center::where('organization_id', $org)->where('is_active', true)->get(),
         ]);
     }
@@ -44,30 +57,58 @@ class UserController extends AdminController
         $d = $this->validateAr($r, [
             'name' => ['required', 'string', 'max:150'],
             'email' => ['required', 'email', 'max:255', Rule::unique('users', 'email')],
-            'username' => ['nullable', 'string', 'max:50'],
+            'username' => ['nullable', 'string', 'max:50', function ($attribute,$value,$fail) {
+                if (UsernameRule::error(mb_strtolower(trim((string)$value)))) { $fail(__('اسم المستخدم غير صالح أو مستخدم مسبقًا.')); }
+            }],
             'template' => ['required', 'in:'.implode(',', array_keys(RoleTemplates::TEMPLATES))],
-            'center_id' => ['nullable', 'uuid', Rule::exists('centers', 'id')->where('organization_id', $org)],
-            'password' => ['required', 'string', Password::min(8)],
-        ], ['name' => 'الاسم', 'email' => 'البريد الإلكتروني', 'username' => 'اسم المستخدم', 'template' => 'الدور', 'center_id' => 'المركز', 'password' => 'كلمة المرور المؤقتة']);
-
-        if ($d['template'] === 'center_manager' && empty($d['center_id'])) {
-            throw ValidationException::withMessages(['center_id' => 'مدير المركز يجب أن يُربط بمركز محدد.']);
+            'center_id' => ['required','uuid',Rule::exists('centers','id')->where('organization_id',$org)->where('is_active',true)->whereNull('deleted_at')],
+            'password' => ['required','string',Password::min(8)],
+        ]);
+        $username=isset($d['username']) ? mb_strtolower(trim($d['username'])) : null;
+        if ($username && UsernameRule::error($username)) {
+            throw ValidationException::withMessages(['username'=>__('اسم المستخدم غير صالح أو مستخدم مسبقًا.')]);
         }
+        $profile=EmployeeProfile::fromRequest($r,$org);
+        $role=RoleTemplates::ensure($org,$d['template']);
+        $payload=['profile'=>$profile,'role_id'=>$role->id,'credentials'=>['email'=>mb_strtolower($d['email']),
+            'username'=>$username,'password'=>Hash::make($d['password']),
+            'organization_wide'=>!in_array($d['template'],['center_manager','distribution_clerk','supervisor'],true)]];
+        $result=app(OperationPolicies::class)->execute($org,'employee_add',$payload,$r->user(),$d['center_id']);
 
-        $username = ! empty($d['username']) ? mb_strtolower(trim($d['username'])) : null;
-        if ($username && ($err = UsernameRule::error($username))) {
-            throw ValidationException::withMessages(['username' => 'اسم المستخدم: 3-30 حرفاً إنجليزياً صغيراً أو أرقاماً أو . _ - ، وغير مستخدم مسبقاً.']);
-        }
+        return back()->with('ok',$result['pending'] ? 'أُرسل الطلب للموافقة.' : 'تم إنشاء الموظف. سيُطلب منه تغيير كلمة المرور عند أول دخول.');
+    }
 
-        DB::transaction(function () use ($r, $org, $d, $username) {
-            $user = User::create(['name' => $d['name'], 'email' => mb_strtolower($d['email']), 'password' => $d['password']]);
-            $user->forceFill(['username' => $username, 'must_change_password' => true])->save();
-            $role = RoleTemplates::ensure($org, $d['template']);
-            Membership::create(['user_id' => $user->id, 'organization_id' => $org, 'center_id' => $d['center_id'] ?? null, 'role_id' => $role->id]);
-            $this->audit->audit($r->user(), $org, 'user.created', 'User', (string) $user->id, null, ['role' => $role->slug, 'center_id' => $d['center_id'] ?? null]);
-        });
+    public function photo(Request $request, User $user)
+    {
+        $organization = $this->allow($request,'users.manage');
+        $this->member($request,$user);
 
-        return back()->with('ok', 'تم إنشاء الموظف. سيُطلب منه تغيير كلمة المرور عند أول دخول.');
+        return EmployeeProfile::photo($user,$organization);
+    }
+
+    public function updateProfile(Request $request, User $user)
+    {
+        $org=$this->allow($request,'users.manage');
+        $membership=$this->member($request,$user);
+        abort_unless($membership->center_id,422,__('أضف الموظف إلى مركز أولًا.'));
+        $profile=EmployeeProfile::fromRequest($request,$org,$user);
+        $result=app(OperationPolicies::class)->execute($org,'employee_edit',['employee_id'=>$user->id,'profile'=>$profile],
+            $request->user(),$membership->center_id);
+
+        return back()->with('ok',$result['pending'] ? 'أُرسل الطلب للموافقة.' : 'تم حفظ بيانات الموظف.');
+    }
+
+    public function updateRole(Request $request, User $user)
+    {
+        $org=$this->allow($request,'users.manage');
+        $membership=$this->member($request,$user);
+        abort_unless($membership->center_id,422);
+        $key=$request->validate(['template'=>['required',Rule::in(array_keys(RoleTemplates::TEMPLATES))]])['template'];
+        $role=RoleTemplates::ensure($org,$key);
+        $result=app(OperationPolicies::class)->execute($org,'employee_role',['employee_id'=>$user->id,'role_id'=>$role->id],
+            $request->user(),$membership->center_id);
+
+        return back()->with('ok',$result['pending'] ? 'أُرسل الطلب للموافقة.' : 'تم تغيير الدور.');
     }
 
     public function show(Request $r, User $user)
@@ -76,7 +117,7 @@ class UserController extends AdminController
         $m = $this->member($r, $user);
 
         return view('admin.users.show', [
-            'u' => $user, 'm' => $m,
+            'u' => $user, 'm' => $m, 'templates'=>RoleTemplates::TEMPLATES,
             'sessions' => DB::table('sessions')->where('user_id', $user->id)->orderByDesc('last_activity')->get(),
             'attempts' => DB::table('login_attempts')->where('user_id', $user->id)->orWhere('email', mb_strtolower($user->email))->orderByDesc('created_at')->limit(15)->get(),
         ]);

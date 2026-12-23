@@ -296,29 +296,29 @@ class ModulesTest extends TestCase
         $o = $this->mkOrg();
         $admin = $this->mkAdmin($o);
         $bs = new BeneficiaryService();
-        $same = $bs->create($o->id, ['full_name' => 'Same', 'national_id' => '0200']);
-        $diff = $bs->create($o->id, ['full_name' => 'Old Name', 'national_id' => '0300', 'phone' => '111']);
+        $same = $bs->create($o->id, ['full_name' => 'Same', 'national_id' => '000000200']);
+        $diff = $bs->create($o->id, ['full_name' => 'Old Name', 'national_id' => '000000300', 'phone' => '0591000123']);
 
         $csv = "national_id,full_name,phone,gender,date_of_birth\n"
-            . "0100,New One,059,male,1990-01-31\n"
-            . "0200,Same,,,\n"
-            . "0300,New Name,111,,\n"
-            . "0100,Dup,,,\n"
+            . "000000100,New One,0591000456,male,1990-01-31\n"
+            . "000000200,Same,,,\n"
+            . "000000300,New Name,0591000123,,\n"
+            . "000000100,Dup,,,\n"
             . ",NoId,,,\n"
-            . "0400,,,,\n"
-            . "0500,BadDate,,,31/01/1990\n"
-            . "0600,BadGender,,x,\n";
+            . "000000400,,,,\n"
+            . "000000500,BadDate,,,31/02/1990\n"
+            . "000000600,BadGender,,x,\n";
         $svc = new ImportService();
         $id = $svc->preview($o->id, 'beneficiaries', 't.csv', $this->csvFile($csv), $admin);
         $st = DB::table('import_rows')->where('import_batch_id', $id)->orderBy('line')->pluck('status')->all();
-        $this->assertSame(['new', 'exists_same', 'exists_diff', 'duplicate_in_file', 'invalid', 'invalid', 'invalid', 'invalid'], $st);
-        $this->assertSame(0, \App\Modules\Beneficiaries\Models\Beneficiary::where('national_id', '0100')->count()); // nothing written by preview
-        $this->assertSame('0100', DB::table('import_rows')->where('import_batch_id', $id)->orderBy('line')->value('national_id')); // leading zero kept
+        $this->assertSame(['new', 'exists_same', 'exists_diff', 'duplicate_in_file', 'invalid', 'invalid', 'needs_repair', 'invalid'], $st);
+        $this->assertSame(0, \App\Modules\Beneficiaries\Models\Beneficiary::where('national_id', '000000100')->count()); // nothing written by preview
+        $this->assertSame('000000100', DB::table('import_rows')->where('import_batch_id', $id)->orderBy('line')->value('national_id')); // leading zero kept
 
         $res = $svc->confirm($o->id, $id, [], $admin);
         $this->assertSame(1, $res['created']);
         $this->assertSame('Old Name', $diff->fresh()->full_name); // not updated: not ticked
-        $this->assertSame('New One', \App\Modules\Beneficiaries\Models\Beneficiary::where('national_id', '0100')->value('full_name'));
+        $this->assertSame('New One', \App\Modules\Beneficiaries\Models\Beneficiary::where('national_id', '000000100')->value('full_name'));
 
         try {
             $svc->confirm($o->id, $id, [], $admin);
@@ -335,9 +335,9 @@ class ModulesTest extends TestCase
     {
         $o = $this->mkOrg();
         $admin = $this->mkAdmin($o);
-        $diff = (new BeneficiaryService())->create($o->id, ['full_name' => 'Old Name', 'national_id' => '0300']);
+        $diff = (new BeneficiaryService())->create($o->id, ['full_name' => 'Old Name', 'national_id' => '000000300']);
         $svc = new ImportService();
-        $id = $svc->preview($o->id, 'beneficiaries', 't.csv', $this->csvFile("national_id,full_name\n0300,New Name\n"), $admin);
+        $id = $svc->preview($o->id, 'beneficiaries', 't.csv', $this->csvFile("national_id,full_name\n000000300,New Name\n"), $admin);
         $row = DB::table('import_rows')->where('import_batch_id', $id)->first();
         $this->assertSame('exists_diff', $row->status);
         $this->assertSame('Old Name', json_decode($row->diff, true)['full_name']['old']);
@@ -479,8 +479,8 @@ class ModulesTest extends TestCase
             $this->actingAs($a)->get("/admin/reports/{$key}?format=csv")->assertOk()->assertHeader('content-type', 'text/csv; charset=UTF-8');
         }
         $this->actingAs($a)->get('/admin/reports/assistance?national_id=0123')->assertOk();
-        $this->actingAs($a)->get('/admin/export/beneficiaries')->assertOk()->assertSee('0123');
-        $this->actingAs($a)->get("/admin/export/campaign/{$camp->id}")->assertOk()->assertSee('national_id');
+        $this->assertStringContainsString('0123', $this->actingAs($a)->get('/admin/export/beneficiaries')->assertOk()->streamedContent());
+        $this->assertStringContainsString('national_id', $this->actingAs($a)->get("/admin/export/campaign/{$camp->id}")->assertOk()->streamedContent());
         $this->actingAs($a)->get('/admin/imports/template')->assertOk()->assertSee('national_id');
     }
 
@@ -488,13 +488,13 @@ class ModulesTest extends TestCase
     {
         $o = $this->mkOrg();
         $a = $this->mkAdmin($o);
-        $file = UploadedFile::fake()->createWithContent('b.csv', "national_id,full_name\n0123,Ali\n");
+        $file = UploadedFile::fake()->createWithContent('b.csv', "national_id,full_name\n000000123,Ali\n");
         $this->actingAs($a)->post('/admin/imports', ['type' => 'beneficiaries', 'file' => $file])->assertRedirect();
         $batch = DB::table('import_batches')->first();
-        $this->actingAs($a)->get("/admin/imports/{$batch->id}")->assertOk()->assertSee('0123');
+        $this->actingAs($a)->get("/admin/imports/{$batch->id}")->assertOk()->assertSee('000000123');
         $this->actingAs($a)->get("/admin/imports/{$batch->id}/errors")->assertOk();
         $this->actingAs($a)->post("/admin/imports/{$batch->id}/confirm")->assertRedirect();
-        $this->assertSame('0123', \App\Modules\Beneficiaries\Models\Beneficiary::firstOrFail()->national_id);
+        $this->assertSame('000000123', \App\Modules\Beneficiaries\Models\Beneficiary::firstOrFail()->national_id);
 
         $none = $this->mkUser($o, ['campaigns.view']);
         foreach (['/admin/inventory', '/admin/imports', '/admin/lists', '/admin/reports'] as $url) {
@@ -505,7 +505,7 @@ class ModulesTest extends TestCase
         $this->actingAs($none)->get("/admin/imports/{$batch->id}")->assertForbidden();
 
         $other = $this->mkAdmin($this->mkOrg('b'));
-        $this->actingAs($other)->get("/admin/imports/{$batch->id}")->assertNotFound();
+        $this->actingAs($other)->get("/admin/imports/{$batch->id}")->assertForbidden();
     }
 
     public function test_inventory_http_flow_and_warehouse_restriction(): void

@@ -11,7 +11,7 @@ class EntitlementItem extends Model
 {
     use HasUuids;
 
-    protected $fillable = ['organization_id', 'entitlement_id', 'aid_type_id', 'entitled_quantity', 'delivered_quantity'];
+    protected $fillable = ['organization_id', 'entitlement_id', 'aid_type_id', 'eligibility_snapshot', 'entitled_quantity', 'delivered_quantity'];
 
     protected $casts = ['entitled_quantity' => 'decimal:2', 'delivered_quantity' => 'decimal:2'];
 

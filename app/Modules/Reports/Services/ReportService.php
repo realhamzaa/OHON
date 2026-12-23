@@ -4,7 +4,10 @@ namespace App\Modules\Reports\Services;
 
 use App\Models\User;
 use App\Modules\Access\Services\AccessService;
+use App\Modules\Distribution\Services\AssistanceHistory;
 use App\Modules\Inventory\Services\InventoryService;
+use App\Support\Labels;
+use App\Support\OperationalDate;
 use Illuminate\Support\Facades\DB;
 
 class ReportService
@@ -21,17 +24,17 @@ class ReportService
     ];
 
     /** @return array{title:string,columns:string[],rows:array} */
-    public function run(string $key, string $org, array $f = []): array
+    public function run(string $key, string $org, array $f = [], bool $export = false): array
     {
         return match ($key) {
             'campaigns' => $this->campaigns($org),
             'delivery' => $this->delivery($org),
-            'centers' => $this->centers($org, $f['campaign_id'] ?? null),
+            'centers' => $this->centers($org, $f['campaign_id'] ?? null, $f['area_id'] ?? null),
             'assistance' => $this->assistance($org, (string) ($f['national_id'] ?? '')),
-            'stock' => $this->stock($org),
-            'movements' => $this->movements($org, $f['from'] ?? null, $f['to'] ?? null),
-            'imports' => $this->imports($org),
-            'audit' => $this->audit($org, $f['action'] ?? null),
+            'stock' => $this->stock($org, $f['_warehouses'] ?? null),
+            'movements' => $this->movements($org, $f['from'] ?? null, $f['to'] ?? null, $f['_warehouses'] ?? null, $export),
+            'imports' => $this->imports($org, $export),
+            'audit' => $this->audit($org, $f['action'] ?? null, $export),
         };
     }
 
@@ -42,7 +45,7 @@ class ReportService
             $s = DB::table('entitlements')->where('campaign_id', $c->id)->selectRaw('status, count(*) as n')->groupBy('status')->pluck('n', 'status');
             $total = $s->sum();
             $done = (int) ($s['complete'] ?? 0);
-            $rows[] = [$c->code, $c->name, \App\Support\Labels::get(\App\Support\Labels::CAMPAIGN, $c->status), $total, $done, (int) ($s['partial'] ?? 0), (int) ($s['open'] ?? 0), (int) ($s['closed'] ?? 0), $total ? round($done * 100 / $total) . '%' : '-'];
+            $rows[] = [$c->code, $c->name, Labels::get(Labels::CAMPAIGN, $c->status), $total, $done, (int) ($s['partial'] ?? 0), (int) ($s['open'] ?? 0), (int) ($s['closed'] ?? 0), $total ? round($done * 100 / $total).'%' : '-'];
         }
 
         return ['title' => 'أداء الحملات', 'columns' => ['الرمز', 'الحملة', 'الحالة', 'الاستحقاقات', 'مكتمل', 'جزئي', 'مفتوح', 'مغلق', 'نسبة الإنجاز'], 'rows' => $rows];
@@ -50,34 +53,37 @@ class ReportService
 
     private function delivery(string $org): array
     {
-        $rows = [];
-        $q = DB::table('entitlement_items')->join('entitlements', 'entitlements.id', '=', 'entitlement_items.entitlement_id')
-            ->join('campaigns', 'campaigns.id', '=', 'entitlements.campaign_id')->join('aid_types', 'aid_types.id', '=', 'entitlement_items.aid_type_id')
-            ->where('entitlements.organization_id', $org)->get(['campaigns.name as campaign', 'aid_types.name as aid', 'aid_types.unit', 'entitlement_items.entitled_quantity as e', 'entitlement_items.delivered_quantity as d']);
-        $agg = [];
-        foreach ($q as $r) {
-            $k = $r->campaign . '|' . $r->aid . '|' . $r->unit;
-            $agg[$k][0] = ($agg[$k][0] ?? 0) + InventoryService::c($r->e);
-            $agg[$k][1] = ($agg[$k][1] ?? 0) + InventoryService::c($r->d);
-        }
-        foreach ($agg as $k => [$e, $d]) {
-            [$c, $a, $u] = explode('|', $k);
-            $rows[] = [$c, $a, $u, InventoryService::d($e), InventoryService::d($d), InventoryService::d($e - $d)];
-        }
+        $rows = DB::table('entitlement_items')->join('entitlements', 'entitlements.id', '=', 'entitlement_items.entitlement_id')
+            ->join('campaigns', 'campaigns.id', '=', 'entitlements.campaign_id')
+            ->join('aid_types', 'aid_types.id', '=', 'entitlement_items.aid_type_id')
+            ->where('entitlements.organization_id', $org)
+            ->selectRaw('campaigns.name as campaign, aid_types.name as aid, aid_types.name_en as aid_en, aid_types.unit, sum(entitlement_items.entitled_quantity) as entitled, sum(entitlement_items.delivered_quantity) as delivered')
+            ->groupBy('campaigns.id', 'campaigns.name', 'aid_types.id', 'aid_types.name', 'aid_types.name_en', 'aid_types.unit')->orderBy('campaigns.name')->orderBy('aid_types.name')->get()
+            ->map(function ($row) {
+                $entitled = InventoryService::c($row->entitled);
+                $delivered = InventoryService::c($row->delivered);
+
+                return [$row->campaign, app()->isLocale('en') ? ($row->aid_en ?: $row->aid) : $row->aid, $row->unit, InventoryService::d($entitled),
+                    InventoryService::d($delivered), InventoryService::d($entitled - $delivered)];
+            })->all();
 
         return ['title' => 'المساعدات المسلّمة وغير المسلّمة', 'columns' => ['الحملة', 'نوع المساعدة', 'الوحدة', 'المستحق', 'المسلّم', 'المتبقي'], 'rows' => $rows];
     }
 
-    private function centers(string $org, ?string $campaignId): array
+    private function centers(string $org, ?string $campaignId, ?string $areaId): array
     {
-        $q = DB::table('distribution_receipts')->join('centers', 'centers.id', '=', 'distribution_receipts.center_id')->where('distribution_receipts.organization_id', $org);
+        $q = DB::table('distribution_receipts')->join('centers', 'centers.id', '=', 'distribution_receipts.center_id')
+            ->leftJoin('areas', 'areas.id', '=', 'centers.area_id')
+            ->where('distribution_receipts.organization_id', $org)->whereNull('distribution_receipts.cancelled_at')
+            ->when($areaId, fn ($query) => $query->where('centers.area_id', $areaId));
         if ($campaignId) {
             $q->where('distribution_receipts.campaign_id', $campaignId);
         }
-        $rows = $q->selectRaw('centers.name as name, count(*) as n, sum(case when distribution_receipts.is_proxy then 1 else 0 end) as proxies')->groupBy('centers.name')->orderBy('centers.name')->get()
-            ->map(fn ($r) => [$r->name, (int) $r->n, (int) $r->proxies])->all();
+        $rows = $q->selectRaw('centers.name as name, areas.name as area, areas.name_en as area_en, count(*) as n, sum(case when distribution_receipts.is_proxy then 1 else 0 end) as proxies')
+            ->groupBy('centers.id', 'centers.name', 'areas.name', 'areas.name_en')->orderBy('centers.name')->get()
+            ->map(fn ($r) => [$r->name, (int) $r->n, (int) $r->proxies, (app()->isLocale('en') ? ($r->area_en ?: $r->area) : $r->area) ?? '—'])->all();
 
-        return ['title' => 'أداء المراكز', 'columns' => ['المركز', 'عدد عمليات التسليم', 'منها استلام بالوكالة'], 'rows' => $rows];
+        return ['title' => 'أداء المراكز', 'columns' => ['المركز', 'عدد عمليات التسليم', 'منها استلام بالوكالة', 'موقع المركز'], 'rows' => $rows];
     }
 
     private function assistance(string $org, string $nid): array
@@ -85,68 +91,62 @@ class ReportService
         $rows = [];
         $b = $nid === '' ? null : DB::table('beneficiaries')->where('organization_id', $org)->where('national_id', preg_replace('/\s+/', '', $nid))->first();
         if ($b) {
-            $households = DB::table('household_members')->where('beneficiary_id', $b->id)->pluck('household_id')->all();
-            $ents = DB::table('entitlements')->where('organization_id', $org)->where(function ($q) use ($b, $households) {
-                $q->where('beneficiary_id', $b->id);
-                if ($households) {
-                    $q->orWhereIn('household_id', $households);
-                }
-            })->pluck('id')->all();
-            $rows = DB::table('entitlement_deliveries')->join('entitlement_items', 'entitlement_items.id', '=', 'entitlement_deliveries.entitlement_item_id')
-                ->join('aid_types', 'aid_types.id', '=', 'entitlement_items.aid_type_id')->join('entitlements', 'entitlements.id', '=', 'entitlement_deliveries.entitlement_id')
-                ->join('campaigns', 'campaigns.id', '=', 'entitlements.campaign_id')->whereIn('entitlement_deliveries.entitlement_id', $ents)
-                ->orderBy('entitlement_deliveries.created_at')->get(['entitlement_deliveries.created_at as at', 'campaigns.name as c', 'aid_types.name as a', 'entitlement_deliveries.quantity as q'])
-                ->map(fn ($r) => [substr((string) $r->at, 0, 16), $r->c, $r->a, $r->q])->all();
+            $rows = (new AssistanceHistory)->forPerson($org, $b->id)
+                ->join('aid_types as aid', 'aid.id', '=', 'item.aid_type_id')
+                ->join('campaigns as campaign', 'campaign.id', '=', 'e.campaign_id')
+                ->orderBy('d.created_at')->orderBy('d.id')
+                ->get(['d.created_at as at', 'campaign.name as c', 'aid.name as a', 'aid.name_en as a_en', 'd.quantity as q'])
+                ->map(fn ($r) => [substr((string) $r->at, 0, 16), $r->c, app()->isLocale('en') ? ($r->a_en ?: $r->a) : $r->a, $r->q])->all();
         }
 
         return ['title' => 'سجل مساعدات مستفيد', 'columns' => ['التاريخ', 'الحملة', 'المساعدة', 'الكمية'], 'rows' => $rows];
     }
 
-    private function stock(string $org): array
+    private function stock(string $org, ?array $wids = null): array
     {
         $rows = DB::table('stock_batches')->join('stock_items', 'stock_items.id', '=', 'stock_batches.stock_item_id')->join('warehouses', 'warehouses.id', '=', 'stock_batches.warehouse_id')
-            ->where('stock_batches.organization_id', $org)->where('stock_batches.quantity', '>', 0)->orderBy('warehouses.name')->orderBy('stock_items.name')->orderBy('stock_batches.expires_on')
+            ->where('stock_batches.organization_id', $org)->where('stock_batches.quantity', '>', 0)->when($wids !== null, fn ($q) => $q->whereIn('stock_batches.warehouse_id', $wids))->orderBy('warehouses.name')->orderBy('stock_items.name')->orderBy('stock_batches.expires_on')
             ->get(['warehouses.name as w', 'stock_items.name as i', 'stock_batches.batch_no as b', 'stock_batches.expires_on as e', 'stock_batches.quantity as q', 'stock_batches.status as s'])
-            ->map(fn ($r) => [$r->w, $r->i, $r->b, $r->e ? substr((string) $r->e, 0, 10) : '-', \App\Support\Labels::qty($r->q), \App\Support\Labels::get(\App\Support\Labels::BATCH, $r->s)])->all();
+            ->map(fn ($r) => [$r->w, $r->i, $r->b, $r->e ? substr((string) $r->e, 0, 10) : '-', Labels::qty($r->q), Labels::get(Labels::BATCH, $r->s)])->all();
 
         return ['title' => 'المخزون الحالي', 'columns' => ['المستودع', 'الصنف', 'الدفعة', 'الانتهاء', 'الكمية', 'الحالة'], 'rows' => $rows];
     }
 
-    private function movements(string $org, ?string $from, ?string $to): array
+    private function movements(string $org, ?string $from, ?string $to, ?array $wids, bool $export): array
     {
         $q = DB::table('stock_movements')->join('stock_items', 'stock_items.id', '=', 'stock_movements.stock_item_id')->join('warehouses', 'warehouses.id', '=', 'stock_movements.warehouse_id')
-            ->join('stock_batches', 'stock_batches.id', '=', 'stock_movements.batch_id')->where('stock_movements.organization_id', $org);
+            ->join('stock_batches', 'stock_batches.id', '=', 'stock_movements.batch_id')->where('stock_movements.organization_id', $org)->when($wids !== null, fn ($q) => $q->whereIn('stock_movements.warehouse_id', $wids));
         if ($from) {
-            $q->where('stock_movements.created_at', '>=', $from . ' 00:00:00');
+            $q->where('stock_movements.created_at', '>=', OperationalDate::utcBoundary($from));
         }
         if ($to) {
-            $q->where('stock_movements.created_at', '<=', $to . ' 23:59:59');
+            $q->where('stock_movements.created_at', '<', OperationalDate::utcBoundary($to, nextDay: true));
         }
-        $rows = $q->orderByDesc('stock_movements.created_at')->limit(1000)
-            ->get(['stock_movements.created_at as at', 'warehouses.name as w', 'stock_items.name as i', 'stock_batches.batch_no as b', 'stock_movements.type as t', 'stock_movements.quantity as q', 'stock_movements.reason as r'])
-            ->map(fn ($r) => [substr((string) $r->at, 0, 16), $r->w, $r->i, $r->b, \App\Support\Labels::get(\App\Support\Labels::MOVEMENT, $r->t), \App\Support\Labels::qty($r->q), $r->r])->all();
+        $rows = $q->orderByDesc('stock_movements.created_at')->orderByDesc('stock_movements.id')
+            ->select(['stock_movements.created_at as at', 'warehouses.name as w', 'stock_items.name as i', 'stock_batches.batch_no as b', 'stock_movements.type as t', 'stock_movements.quantity as q', 'stock_movements.reason as r', 'stock_movements.public_reference as ref', 'stock_movements.received_on as received'])->lazy(500)
+            ->map(fn ($r) => [substr((string) $r->at, 0, 16), $r->w, $r->i, $r->b, Labels::get(Labels::MOVEMENT, $r->t), Labels::qty($r->q), $r->r, $r->ref, $r->received]);
 
-        return ['title' => 'حركات المخزون', 'columns' => ['التاريخ', 'المستودع', 'الصنف', 'الدفعة', 'النوع', 'الكمية', 'السبب'], 'rows' => $rows];
+        return ['title' => 'حركات المخزون', 'columns' => ['التاريخ', 'المستودع', 'الصنف', 'الدفعة', 'النوع', 'الكمية', 'السبب', 'مرجع الحركة', 'تاريخ الاستلام'], 'rows' => $export ? $rows : $rows->take(1000)->all()];
     }
 
-    private function imports(string $org): array
+    private function imports(string $org, bool $export): array
     {
-        $rows = DB::table('import_batches')->where('organization_id', $org)->orderByDesc('created_at')->limit(500)->get()
-            ->map(fn ($r) => [substr((string) $r->created_at, 0, 16), $r->file_name, \App\Support\Labels::get(\App\Support\Labels::IMPORT_TYPE, $r->type), \App\Support\Labels::get(\App\Support\Labels::IMPORT_STATUS, $r->status), $r->created_by, $r->counts])->all();
+        $rows = DB::table('import_batches')->where('organization_id', $org)->orderByDesc('created_at')->orderByDesc('id')->lazy(500)
+            ->map(fn ($r) => [substr((string) $r->created_at, 0, 16), $r->file_name, Labels::get(Labels::IMPORT_TYPE, $r->type), Labels::get(Labels::IMPORT_STATUS, $r->status), $r->created_by, $r->counts]);
 
-        return ['title' => 'تقرير الاستيراد', 'columns' => ['التاريخ', 'الملف', 'النوع', 'الحالة', 'المستخدم', 'النتائج'], 'rows' => $rows];
+        return ['title' => 'تقرير الاستيراد', 'columns' => ['التاريخ', 'الملف', 'النوع', 'الحالة', 'المستخدم', 'النتائج'], 'rows' => $export ? $rows : $rows->take(500)->all()];
     }
 
-    private function audit(string $org, ?string $action): array
+    private function audit(string $org, ?string $action, bool $export): array
     {
         $q = DB::table('audit_logs')->where('organization_id', $org);
         if ($action) {
-            $q->where('action', 'like', $action . '%');
+            $q->where('action', 'like', $action.'%');
         }
-        $rows = $q->orderByDesc('created_at')->limit(500)->get()
-            ->map(fn ($r) => [substr((string) $r->created_at, 0, 16), $r->user_id, $r->action, $r->subject_type, $r->subject_id])->all();
+        $rows = $q->orderByDesc('created_at')->orderByDesc('id')->lazy(500)
+            ->map(fn ($r) => [substr((string) $r->created_at, 0, 16), $r->user_id, $r->action, $r->subject_type, $r->subject_id]);
 
-        return ['title' => 'سجل التدقيق', 'columns' => ['التاريخ', 'المستخدم', 'الإجراء', 'النوع', 'المعرّف'], 'rows' => $rows];
+        return ['title' => 'سجل التدقيق', 'columns' => ['التاريخ', 'المستخدم', 'الإجراء', 'النوع', 'المعرّف'], 'rows' => $export ? $rows : $rows->take(500)->all()];
     }
 
     /** Dashboard widgets the user may see. Each: title + data. */
@@ -163,19 +163,22 @@ class ReportService
             ]];
         }
         if ($can('campaigns.view')) {
-            $w['campaigns'] = ['title' => 'الحملات', 'data' => DB::table('campaigns')->where('organization_id', $org)->whereNull('deleted_at')->selectRaw('status, count(*) as n')->groupBy('status')->pluck('n', 'status')->mapWithKeys(fn ($n, $s) => [\App\Support\Labels::get(\App\Support\Labels::CAMPAIGN, $s) => $n])->all()];
+            $w['campaigns'] = ['title' => 'الحملات', 'data' => DB::table('campaigns')->where('organization_id', $org)->whereNull('deleted_at')->selectRaw('status, count(*) as n')->groupBy('status')->pluck('n', 'status')->mapWithKeys(fn ($n, $s) => [Labels::get(Labels::CAMPAIGN, $s) => $n])->all()];
             $w['progress'] = ['title' => 'تقدّم التوزيع (الحملات النشطة)', 'rows' => DB::table('campaigns')->where('organization_id', $org)->where('status', 'active')->get()->map(function ($c) {
                 $s = DB::table('entitlements')->where('campaign_id', $c->id)->selectRaw('status, count(*) as n')->groupBy('status')->pluck('n', 'status');
 
-                return [$c->name, (int) ($s['complete'] ?? 0) . ' / ' . $s->sum()];
+                return [$c->name, (int) ($s['complete'] ?? 0).' / '.$s->sum()];
             })->all()];
         }
         if ($can('reports.view')) {
             $w['centers'] = ['title' => 'أداء المراكز (آخر 30 يوماً)', 'rows' => DB::table('distribution_receipts')->join('centers', 'centers.id', '=', 'distribution_receipts.center_id')
-                ->where('distribution_receipts.organization_id', $org)->where('distribution_receipts.created_at', '>=', now()->subDays(30))
+                ->where('distribution_receipts.organization_id', $org)->whereNull('distribution_receipts.cancelled_at')->where('distribution_receipts.created_at', '>=', now()->subDays(30))
                 ->selectRaw('centers.name as name, count(*) as n')->groupBy('centers.name')->orderByDesc('n')->limit(8)->get()->map(fn ($r) => [$r->name, (int) $r->n])->all()];
-            $w['recent'] = ['title' => 'آخر عمليات التسليم', 'rows' => DB::table('distribution_receipts')->where('organization_id', $org)->orderByDesc('created_at')->limit(8)->get()
+            $w['recent'] = ['title' => 'آخر عمليات التسليم', 'rows' => DB::table('distribution_receipts')->where('organization_id', $org)->whereNull('cancelled_at')->orderByDesc('created_at')->limit(8)->get()
                 ->map(fn ($r) => [substr((string) $r->created_at, 0, 16), $r->recipient_name])->all()];
+            $w['activity'] = ['title' => 'آخر الأنشطة', 'rows' => DB::table('audit_logs')->where('organization_id', $org)
+                ->orderByDesc('created_at')->orderByDesc('id')->limit(6)->get(['action', 'created_at'])
+                ->map(fn ($r) => [Labels::action($r->action), substr((string) $r->created_at, 0, 16)])->all()];
         }
         if ($can('inventory.view')) {
             $inv = app(InventoryService::class);

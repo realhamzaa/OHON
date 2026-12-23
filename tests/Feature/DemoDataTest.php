@@ -34,9 +34,9 @@ class DemoDataTest extends TestCase
         $this->assertSame('active', $c->status);
         $this->assertSame($org->id, $c->organization_id);
         $this->assertSame(25, Beneficiary::count());      // 23 household members + 2 singles
-        $this->assertSame(6 + 25, Entitlement::count());  // 6 household food + 25 individual bread
+        $this->assertSame(6 + 2, Entitlement::count());  // 6 households and 2 individually eligible people
 
-        $this->assertSame(31, \Illuminate\Support\Facades\DB::table('distribution_assignments')->count()); // every entitlement got a center
+        $this->assertSame(8, \Illuminate\Support\Facades\DB::table('distribution_assignments')->count()); // every entitlement got a center
         $this->assertSame(1, \App\Modules\Geo\Models\Area::where('name', 'الرمال')->count());
         $this->assertSame(1, \App\Modules\Geo\Models\Area::where('name', 'الشجاعية')->count());
         $this->assertSame(5, \App\Modules\Core\Models\Center::count());

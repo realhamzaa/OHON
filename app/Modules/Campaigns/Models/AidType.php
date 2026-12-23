@@ -11,7 +11,12 @@ class AidType extends Model
 {
     use HasUuids;
 
-    protected $fillable = ['organization_id', 'name', 'code', 'unit', 'is_active'];
+    protected $fillable = ['organization_id', 'name', 'code', 'unit', 'is_active', 'name_en', 'description', 'category'];
+
+    public function displayName(): string
+    {
+        return app()->isLocale('en') && filled($this->name_en) ? $this->name_en : $this->name;
+    }
 
     protected $casts = ['is_active' => 'boolean'];
 }

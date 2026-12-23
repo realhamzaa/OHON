@@ -28,6 +28,7 @@ class EnsureAccountReady
                 ? response()->json(['message' => 'يجب تغيير كلمة المرور أولاً.'], 403)
                 : redirect()->route('password.change');
         }
+        abort_unless(app(\App\Modules\Core\Services\CanonicalOrganization::class)->get(), 503);
 
         return $next($request);
     }

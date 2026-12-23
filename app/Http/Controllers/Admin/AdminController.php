@@ -11,13 +11,16 @@ use Illuminate\Http\Request;
 /** Shared helpers: current organization, server-side permission checks, Arabic validation. */
 abstract class AdminController extends Controller
 {
-    /** Organization of the user's first active membership. */
+    /**
+     * The organization the user is working in. It comes from the session choice (/org) and is checked
+     * again on every request against the user's active ORG-WIDE memberships. Without a valid choice the
+     * first org-wide membership is used. Center-limited memberships never give admin access.
+     */
     protected function orgId(Request $r): string
     {
-        $m = Membership::where('user_id', $r->user()->id)->where('is_active', true)->orderBy('created_at')->first();
-        abort_unless($m, 403);
+        abort_unless(\App\Support\Home::isOrgWide($r->user()), 403);
 
-        return $m->organization_id;
+        return app(\App\Modules\Core\Services\CanonicalOrganization::class)->get()->id;
     }
 
     protected function allow(Request $r, string $permission): string
@@ -43,6 +46,10 @@ abstract class AdminController extends Controller
 
     protected function validateAr(Request $r, array $rules, array $attributes = []): array
     {
+        if (app()->isLocale('en')) {
+            return $r->validate($rules, [], array_map([\App\Support\LocalizedText::class, 'display'], $attributes));
+        }
+
         return $r->validate($rules, [
             'required' => 'حقل :attribute مطلوب.',
             'string' => 'قيمة :attribute غير صالحة.',

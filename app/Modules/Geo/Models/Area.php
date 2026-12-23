@@ -13,9 +13,19 @@ class Area extends Model
 {
     use HasUuids;
 
-    protected $fillable = ['organization_id', 'parent_id', 'level', 'name', 'code', 'is_active'];
+    protected $fillable = ['organization_id', 'parent_id', 'level', 'name', 'name_en', 'code', 'is_active'];
 
     protected $casts = ['is_active' => 'boolean'];
+
+    public function displayName(): string
+    {
+        return app()->isLocale('en') && filled($this->name_en) ? $this->name_en : $this->name;
+    }
+
+    public function mergedInto(): BelongsTo
+    {
+        return $this->belongsTo(self::class, 'merged_into_id');
+    }
 
     public function parent(): BelongsTo { return $this->belongsTo(self::class, 'parent_id'); }
     public function children(): HasMany { return $this->hasMany(self::class, 'parent_id'); }

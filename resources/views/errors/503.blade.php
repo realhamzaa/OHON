@@ -1,1 +1,1 @@
-@include('errors.layout', ['code' => '503', 'title' => 'النظام تحت الصيانة', 'message' => 'النظام متوقف مؤقتاً للصيانة. حاول بعد قليل.'])
+@include('errors.layout', ['code' => '503', 'title' => \App\Support\LocalizedText::display('النظام تحت الصيانة'), 'message' => \App\Support\LocalizedText::display('النظام متوقف مؤقتاً للصيانة. حاول بعد قليل.')])

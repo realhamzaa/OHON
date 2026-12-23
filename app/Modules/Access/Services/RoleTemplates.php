@@ -8,8 +8,11 @@ use App\Modules\Access\Models\Role;
 /** Ready-made roles an admin can give to a new employee. */
 class RoleTemplates
 {
+    public const ORGANIZATION_ADMIN_SLUG = 'org-admin';
+
     public const TEMPLATES = [
         'admin' => ['name' => 'مدير المنظمة', 'permissions' => null], // null = everything
+        'supervisor' => ['name' => 'مشرف موافقات', 'permissions' => ['approvals.supervise']],
         'campaign_manager' => ['name' => 'مدير حملات', 'permissions' => ['campaigns.view', 'campaigns.manage', 'campaigns.approve', 'assignments.reassign', 'beneficiaries.view', 'lists.manage', 'reports.view']],
         'data_entry' => ['name' => 'مدخل بيانات', 'permissions' => ['beneficiaries.view', 'beneficiaries.manage', 'households.manage', 'campaigns.view', 'imports.manage', 'lists.manage']],
         'inventory_keeper' => ['name' => 'أمين مستودع', 'permissions' => ['inventory.view', 'inventory.manage']],
@@ -21,7 +24,7 @@ class RoleTemplates
     public static function ensure(string $organizationId, string $key): Role
     {
         $t = self::TEMPLATES[$key];
-        $role = Role::firstOrCreate(['organization_id' => $organizationId, 'slug' => $key === 'admin' ? 'org-admin' : $key], ['name' => $t['name']]);
+        $role = Role::firstOrCreate(['organization_id' => $organizationId, 'slug' => $key === 'admin' ? self::ORGANIZATION_ADMIN_SLUG : $key], ['name' => $t['name']]);
         $ids = [];
         foreach ($t['permissions'] ?? PermissionCatalog::ALL as $slug) {
             $ids[] = Permission::firstOrCreate(['slug' => $slug])->id;

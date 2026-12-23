@@ -1,1 +1,1 @@
-@include('errors.layout', ['code' => '404', 'title' => 'الصفحة غير موجودة', 'message' => 'الرابط غير صحيح أو أن الصفحة حُذفت.'])
+@include('errors.layout', ['code' => '404', 'title' => \App\Support\LocalizedText::display('الصفحة غير موجودة'), 'message' => \App\Support\LocalizedText::display('الرابط غير صحيح أو أن الصفحة حُذفت.')])

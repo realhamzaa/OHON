@@ -233,11 +233,11 @@ class CampaignTest extends TestCase
         $cs = new CampaignService();
         $type = $cs->createAidType($o->id, 'Food', 'FOOD');
         $c = $cs->create($o->id, 'W', 'W');
-        $cs->setAidItem($c, $type, 'individual', 1, 0, ['area_ids' => [$city->id]]);
+        $cs->setAidItem($c, $type, 'household', 1, 0, ['area_ids' => [$city->id]]);
         $cs->transition($c, 'preparing');
         (new EntitlementService())->generate($c->fresh());
 
         $this->assertSame(1, Entitlement::count());
-        $this->assertSame($inCamp->id, Entitlement::first()->beneficiary_id);
+        $this->assertSame($inCamp->currentMembership()->sole()->household_id, Entitlement::first()->household_id);
     }
 }

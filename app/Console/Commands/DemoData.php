@@ -32,7 +32,7 @@ class DemoData extends Command
     public const RENAME_AREAS = ['DEMO-GOV' => 'محافظة غزة', 'DEMO-CITY' => 'مدينة غزة', 'DEMO-NBH' => 'الرمال', 'DEMO-CAMP' => 'مخيم الشاطئ'];
     public const RENAME_CENTERS = ['DEMO-N' => 'مركز توزيع مدينة غزة', 'DEMO-S' => 'مركز توزيع مخيم الشاطئ'];
 
-    protected $signature = 'ohon:demo {email : Email of an existing admin; the demo data goes into that user\'s organization}';
+    protected $signature = 'ohon:demo {email : Email of an existing admin; the demo data goes into that user\'s organization} {--mark-organization : Explicitly label this organization as a demonstration environment}';
 
     protected $description = 'Add demo areas, centers, households and an ACTIVE campaign so /pos can be tried. Adds only; runs once per organization.';
 
@@ -59,7 +59,10 @@ class DemoData extends Command
         $campaigns = new CampaignService();
 
         $summary = DB::transaction(function () use ($orgId, $user, $areas, $bens, $hh, $campaigns) {
-            // Centers (fictional distribution points named after real places)
+            if ($this->option('mark-organization')) {
+                \App\Modules\Core\Models\Organization::whereKey($orgId)->update(['is_demo' => true]);
+            }
+            // Fictional distribution points named after real places.
             $cGaza = Center::create(['organization_id' => $orgId, 'name' => 'مركز توزيع مدينة غزة', 'code' => 'DEMO-N']);
             $cShati = Center::create(['organization_id' => $orgId, 'name' => 'مركز توزيع مخيم الشاطئ', 'code' => 'DEMO-S']);
             $cNorth = Center::create(['organization_id' => $orgId, 'name' => 'مركز توزيع شمال غزة', 'code' => 'DEMO-C3']);
@@ -86,8 +89,33 @@ class DemoData extends Command
             $zeitoun = $areas->create($orgId, 'neighborhood', 'الزيتون', 'DEMO-NBH-ZEI', $gazaCity->id);
             $areas->create($orgId, 'neighborhood', 'الشيخ رضوان', 'DEMO-NBH-SHR', $gazaCity->id);
             $nasr = $areas->create($orgId, 'neighborhood', 'النصر', 'DEMO-NBH-NAS', $gazaCity->id);
-            $shatiCamp = $areas->create($orgId, 'camp', 'مخيم الشاطئ', 'DEMO-CAMP', $gazaCity->id);
-            $jabaliaCamp = $areas->create($orgId, 'camp', 'مخيم جباليا', 'DEMO-CAMP-JAB', $jabalia->id);
+            $shatiCamp = $areas->create($orgId, 'camp', 'مخيم الشاطئ', 'DEMO-CAMP', $gazaGov->id);
+            $jabaliaCamp = $areas->create($orgId, 'camp', 'مخيم جباليا', 'DEMO-CAMP-JAB', $northGov->id);
+
+            $areas->create($orgId, 'city', 'بيت حانون', 'DEMO-BH', $northGov->id);
+            $areas->create($orgId, 'city', 'الزهراء', 'DEMO-ZAHRA', $gazaGov->id);
+            $areas->create($orgId, 'camp', 'مخيم النصيرات', 'DEMO-NUSEIRAT', $middleGov->id);
+            $areas->create($orgId, 'camp', 'مخيم البريج', 'DEMO-BUREIJ', $middleGov->id);
+            $areas->create($orgId, 'city', 'عبسان الجديدة', 'DEMO-ABASAN', $khanGov->id);
+
+            // PCBS census localities and 2021 locality codes. Camps are separate localities in the census.
+            $englishNames = [
+                'DEMO-GOV' => 'Gaza Governorate', 'DEMO-GOV-N' => 'North Gaza Governorate',
+                'DEMO-GOV-M' => 'Deir al-Balah Governorate', 'DEMO-GOV-K' => 'Khan Younis Governorate',
+                'DEMO-GOV-R' => 'Rafah Governorate', 'DEMO-CITY' => 'Gaza City', 'DEMO-JAB' => 'Jabalia',
+                'DEMO-BL' => 'Beit Lahia', 'DEMO-DB' => 'Deir al-Balah', 'DEMO-KY' => 'Khan Younis', 'DEMO-RF' => 'Rafah',
+                'DEMO-NBH' => 'Al-Rimal', 'DEMO-NBH-SHU' => "Al-Shuja'iyya", 'DEMO-NBH-TUF' => 'Al-Tuffah',
+                'DEMO-NBH-ZEI' => 'Al-Zaytoun', 'DEMO-NBH-SHR' => 'Sheikh Radwan', 'DEMO-NBH-NAS' => 'Al-Nasr',
+                'DEMO-CAMP' => 'Al-Shati Camp', 'DEMO-CAMP-JAB' => 'Jabalia Camp', 'DEMO-BH' => 'Beit Hanoun',
+                'DEMO-ZAHRA' => 'Al-Zahra', 'DEMO-NUSEIRAT' => 'Nuseirat Camp', 'DEMO-BUREIJ' => 'Al-Bureij Camp',
+                'DEMO-ABASAN' => 'Abasan al-Jadida',
+            ];
+            foreach ($englishNames as $code => $label) {
+                \App\Modules\Geo\Models\Area::where('organization_id', $orgId)->where('code', $code)->update(['name_en' => $label]);
+            }
+            $areas->mapCenter($northGov, $cNorth, true);
+            $areas->mapCenter($middleGov, $cMiddle, true);
+            $areas->mapCenter($khanGov, $cKhan, true);
 
             $areas->mapCenter($gazaCity, $cGaza, true);    // default for Gaza City and its neighborhoods
             $areas->mapCenter($shatiCamp, $cShati, true);
@@ -114,15 +142,15 @@ class DemoData extends Command
                 $h = $hh->create($orgId, $code);
                 $hh->changeAddress($h, $area, 'عنوان تجريبي '.$code, $user);
                 foreach ($members as $i => $name) {
-                    $nid = (string) (99000000 + (++$n));
-                    $b = $bens->create($orgId, ['full_name' => $name, 'national_id' => $nid, 'phone' => '0590000'.$n], $user);
+                    $nid = sprintf('DEMO-%06d', ++$n);
+                    $b = $bens->create($orgId, ['full_name' => $name, 'national_id' => $nid, 'phone' => sprintf('DEMO-TEL-%06d', $n)], $user);
                     $hh->addMember($h, $b, $i === 0, $i === 0 ? 'head' : null, $user);
                     $ids[] = [$nid, $name, $code, $i === 0];
                 }
             }
             // Two beneficiaries without a household (own address)
             foreach ($singles as [$name, $area]) {
-                $nid = (string) (99000000 + (++$n));
+                $nid = sprintf('DEMO-%06d', ++$n);
                 $b = $bens->create($orgId, ['full_name' => $name, 'national_id' => $nid], $user);
                 $hh->setOverride($b, $area, 'عنوان تجريبي');
                 $ids[] = [$nid, $name, '-', false];

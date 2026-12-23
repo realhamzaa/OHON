@@ -65,14 +65,14 @@ class AddressTest extends TestCase
         $city = $areas->create($o->id, 'city', 'خان يونس', 'C1');
         $nbh = $areas->create($o->id, 'neighborhood', 'الأمل', 'N1', $city->id);
 
-        $this->actingAs($u)->get('/admin/beneficiaries/create')->assertOk()->assertSee('أقرب معلم');
+        $this->actingAs($u)->get('/admin/beneficiaries/create')->assertOk()->assertSee('العنوان التفصيلي');
         $this->actingAs($u)->post('/admin/beneficiaries', ['full_name' => 'سامي', 'national_id' => '555', 'city_id' => $city->id, 'neighborhood_id' => $nbh->id, 'address_line' => 'قرب المركز'])->assertSessionHasNoErrors();
         $b = \App\Modules\Beneficiaries\Models\Beneficiary::where('national_id', '555')->firstOrFail();
         $this->assertSame($nbh->id, $b->override_area_id);
 
         $this->actingAs($u)->get("/admin/beneficiaries/{$b->id}")->assertOk()->assertSee('خان يونس')->assertSee('قرب المركز');
         $this->actingAs($u)->get("/admin/beneficiaries/{$b->id}/edit")->assertOk();
-        $csv = $this->actingAs($u)->get('/admin/export/beneficiaries')->assertOk()->getContent();
+        $csv = $this->actingAs($u)->get('/admin/export/beneficiaries')->assertOk()->streamedContent();
         $this->assertStringContainsString('landmark', $csv);
     }
 

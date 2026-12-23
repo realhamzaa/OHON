@@ -2,12 +2,16 @@
 
 namespace App\Http\Controllers\Admin;
 
-use App\Modules\Imports\Services\Csv;
+use App\Modules\Access\Services\AccessService;
+use App\Modules\Beneficiaries\Models\Beneficiary;
+use App\Modules\Imports\Services\FamilyWorkbook;
 use App\Modules\Imports\Services\ImportService;
+use App\Modules\Imports\Services\WorkbookRepair;
 use App\Modules\Imports\Services\SavedListService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\Rule;
 
 class ImportController extends AdminController
 {
@@ -22,7 +26,14 @@ class ImportController extends AdminController
     {
         $org = $this->guard($r);
 
-        return view('admin.imports.index', ['batches' => DB::table('import_batches')->where('organization_id', $org)->orderByDesc('created_at')->limit(50)->get()]);
+        $batches = DB::table('import_batches')->where('organization_id', $org)->orderByDesc('created_at')->orderBy('id')
+            ->simplePaginate(25, ['*'], 'imports')->withQueryString();
+        $exports = DB::table('audit_logs as audit')->leftJoin('users', 'users.id', '=', 'audit.user_id')
+            ->where('audit.organization_id', $org)->where('audit.action', 'export.requested')
+            ->orderByDesc('audit.created_at')->orderBy('audit.id')
+            ->simplePaginate(15, ['audit.created_at', 'audit.new_values', 'users.name as actor'], 'exports')->withQueryString();
+
+        return view('admin.imports.index', compact('batches', 'exports'));
     }
 
     public function template(Request $r)
@@ -32,13 +43,32 @@ class ImportController extends AdminController
         return response($this->svc->template(), 200, ['Content-Type' => 'text/csv; charset=UTF-8', 'Content-Disposition' => 'attachment; filename="beneficiaries-template.csv"']);
     }
 
+    public function workbook(Request $request)
+    {
+        $organization = $this->guard($request);
+        $english = app()->isLocale('en');
+
+        return response()->streamDownload(function () use ($english, $organization) {
+            $path = tempnam(sys_get_temp_dir(), 'ohon-template-');
+            try {
+                \App\Modules\Imports\Services\FamilyWorkbook::writeTemplate($path, $english, $organization);
+                readfile($path);
+            } finally {
+                unlink($path);
+            }
+        }, 'ohon-beneficiaries.xlsx', ['Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet']);
+    }
+
     public function upload(Request $r)
     {
         $org = $this->guard($r);
-        $d = $this->validateAr($r, ['type' => 'required|in:beneficiaries,list', 'file' => 'required|file|max:5120'], ['file' => 'الملف']);
+        $d = $this->validateAr($r, ['type' => 'required|in:beneficiaries,list', 'file' => 'required|file|extensions:csv,xlsx|max:25600'], ['file' => 'الملف']);
         $file = $r->file('file');
-        $path = $file->storeAs('imports/' . $org, now()->format('YmdHis') . '-' . bin2hex(random_bytes(4)) . '.csv', 'local');
-        $id = $this->svc->preview($org, $d['type'], $file->getClientOriginalName(), $path, $r->user());
+        $extension = strtolower($file->getClientOriginalExtension());
+        $path = $file->storeAs('imports/' . $org, now()->format('YmdHis') . '-' . bin2hex(random_bytes(4)) . '.' . $extension, 'local');
+        $id = $extension === 'xlsx' || $file->getSize() > 262144
+            ? $this->svc->queuePreview($org, $d['type'], $file->getClientOriginalName(), $path, $r->user())
+            : $this->svc->preview($org, $d['type'], $file->getClientOriginalName(), $path, $r->user());
 
         return redirect()->route('admin.imports.show', $id);
     }
@@ -48,19 +78,91 @@ class ImportController extends AdminController
         $org = $this->guard($r);
         $b = DB::table('import_batches')->where('id', $batch)->where('organization_id', $org)->first();
         abort_unless($b, 404);
-        $rows = DB::table('import_rows')->where('import_batch_id', $b->id)->orderBy('line')->limit(1000)->get();
+        $statuses = ['new','exists_same','exists_diff','duplicate_in_file','invalid','needs_repair','review_match','ignored','matched','unmatched'];
+        $filter = $r->validate(['status'=>['nullable',Rule::in($statuses)]])['status'] ?? null;
+        $rows = DB::table('import_rows')->where('import_batch_id', $b->id)
+            ->when($filter, fn ($query) => $query->where('status', $filter))->orderBy('line')->simplePaginate(100)->withQueryString();
+        $access = app(AccessService::class);
+        $canView = $access->can($r->user(), $org, 'beneficiaries.view');
+        $canDecide = $canView && $access->can($r->user(), $org, 'beneficiaries.manage');
+        $candidates = collect();
+        if ($canView) {
+            $ids = $rows->getCollection()->flatMap(static function ($row) {
+                $data = json_decode((string) $row->data, true);
+                return array_column(array_filter($data['matches'] ?? [], static fn ($match) => $match['level'] !== 'name_only'), 'id');
+            })->unique()->values();
+            $candidates = Beneficiary::where('organization_id', $org)->whereKey($ids->all())
+                ->get(['id','national_id','full_name','full_name_ar','full_name_en','date_of_birth','gender','phone'])->keyBy('id');
+        }
 
-        return view('admin.imports.show', ['b' => $b, 'rows' => $rows, 'counts' => json_decode((string) $b->counts, true) ?: []]);
+        return view('admin.imports.show', ['b' => $b, 'rows' => $rows, 'counts' => json_decode((string) $b->counts, true) ?: [],
+            'filter'=>$filter, 'canView'=>$canView, 'canDecide'=>$canDecide, 'candidates'=>$candidates]);
+    }
+
+    public function review(Request $request, string $batch)
+    {
+        $org = $this->guard($request);
+        $data = $request->validate([
+            'action' => 'required|in:recheck,date_order,edit,choose_date,skip,restore,short_name,distinct',
+            'row' => 'required_if:action,edit,choose_date,skip,restore,short_name,distinct|nullable|uuid',
+            'field' => ['required_if:action,edit', 'nullable', Rule::in(WorkbookRepair::EDITABLE)],
+            'value' => 'required_if:action,choose_date|nullable|string|max:500',
+            'date_order' => 'required_if:action,date_order|nullable|in:dmy,mdy',
+            'reason' => 'required_if:action,distinct,short_name|nullable|string|max:500',
+        ]);
+        if ($data['action'] === 'distinct') {
+            $this->allow($request, 'beneficiaries.view');
+            $this->allow($request, 'beneficiaries.manage');
+        }
+        $record = DB::table('import_batches')->where('id', $batch)->where('organization_id', $org)->first();
+        abort_unless($record, 404);
+        $rows = array_sum(array_filter(json_decode((string) $record->counts, true) ?: [], 'is_int'));
+        if ($rows > 1500) {
+            $this->svc->queueReview($org, $batch, $data, $request->user());
+        } else {
+            $this->svc->review($org, $batch, $data, $request->user());
+        }
+
+        return redirect()->route('admin.imports.show', $batch);
+    }
+
+    public function repaired(Request $request, string $batch)
+    {
+        $org = $this->guard($request);
+        $record = DB::table('import_batches')->where('id', $batch)->where('organization_id', $org)->first();
+        abort_unless($record && $record->type === 'beneficiaries' && in_array($record->status, ['preview','confirmed'], true), 404);
+        $counts = json_decode((string) $record->counts, true) ?: [];
+        if (array_sum(array_filter($counts, 'is_int')) > 1500) {
+            return view('admin.imports.queue-export', ['scope'=>'import-repaired', 'filters'=>['batch_id'=>$batch,'format'=>'xlsx']]);
+        }
+        $english = app()->isLocale('en');
+        return response()->streamDownload(fn () => $this->svc->exportRepaired($batch, $english), 'ohon-repaired.xlsx', [
+            'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'Cache-Control' => 'private, no-store',
+        ]);
     }
 
     public function confirm(Request $r, string $batch)
     {
         $org = $this->guard($r);
-        $update = (array) $r->input('update', []);
+        $input = $r->validate(['update' => 'nullable|array|max:100000', 'update_json' => 'nullable|json|max:4000000', 'review_revision' => 'nullable|uuid']);
+        $update = isset($input['update_json']) ? json_decode($input['update_json'], true) : ($input['update'] ?? []);
+        $update = validator(['rows' => $update], [
+            'rows' => 'array|max:100000', 'rows.*' => 'required|uuid',
+        ])->validate()['rows'];
         if ($update !== []) {
-            $this->allow($r, 'beneficiaries.manage'); // changing existing beneficiaries needs this too
+            $this->allow($r, 'beneficiaries.view');
+            $this->allow($r, 'beneficiaries.manage');
         }
-        $res = $this->svc->confirm($org, $batch, array_map('strval', $update), $r->user(), $r->input('list_name'));
+        $record = DB::table('import_batches')->where('id', $batch)->where('organization_id', $org)->first();
+        abort_unless($record, 404);
+        $counts = json_decode((string) $record->counts, true) ?: [];
+        $rows = array_sum(array_filter($counts, 'is_int'));
+        $name = $r->validate(['list_name' => 'nullable|string|max:150'])['list_name'] ?? null;
+        $revision = $r->exists('review_revision') ? ($input['review_revision'] ?? '') : null;
+        if ($rows > 1500 && $this->svc->queueConfirmation($org, $batch, $update, $r->user(), $name, $revision)) {
+            return redirect()->route('admin.imports.show', $batch);
+        }
+        $res = $this->svc->confirm($org, $batch, $update, $r->user(), $name, revision: $revision);
 
         return redirect()->route('admin.imports.show', $batch)->with('ok', 'تم التنفيذ: ' . json_encode($res, JSON_UNESCAPED_UNICODE));
     }
@@ -77,48 +179,32 @@ class ImportController extends AdminController
     {
         $org = $this->guard($r);
 
-        return response($this->svc->errorReport($org, $batch), 200, ['Content-Type' => 'text/csv; charset=UTF-8', 'Content-Disposition' => 'attachment; filename="import-errors.csv"']);
+        return app(\App\Modules\Imports\Services\ExportData::class)->send($org, 'import-errors', ['batch_id' => $batch], $r->user());
     }
 
-    public function exportBeneficiaries(Request $r)
+    public function exportBeneficiaries(Request $r, \App\Modules\Imports\Services\ExportData $data)
     {
         $org = $this->allow($r, 'beneficiaries.view');
-        $q = DB::table('beneficiaries')->where('beneficiaries.organization_id', $org)->whereNull('beneficiaries.deleted_at');
-        if ($area = $r->query('area_id')) {
-            $q->whereIn('beneficiaries.id', DB::table('household_members')->join('household_addresses', 'household_addresses.household_id', '=', 'household_members.household_id')
-                ->whereNull('household_members.left_at')->whereNull('household_addresses.valid_to')->where('household_addresses.area_id', $area)->select('household_members.beneficiary_id'));
-        }
-        $addr = app(\App\Modules\Geo\Services\AddressService::class)->effectiveMap($org);
-        $rows = $q->orderBy('beneficiary_number')->get()->map(fn ($b) => [$b->beneficiary_number, $b->national_id, $b->full_name, $b->phone, $b->gender, $b->date_of_birth ? substr((string) $b->date_of_birth, 0, 10) : '', $b->is_active ? '1' : '0',
-            $addr[$b->id]['city'] ?? '', $addr[$b->id]['neighborhood'] ?? '', $addr[$b->id]['landmark'] ?? '']);
+        $filters = $r->validate(['area_id' => 'nullable|uuid', 'format' => 'nullable|in:csv,xlsx']);
 
-        return $this->download('beneficiaries.csv', ['beneficiary_number', 'national_id', 'full_name', 'phone', 'gender', 'date_of_birth', 'is_active', 'city', 'neighborhood', 'landmark'], $rows);
+        return $this->immediateExport($r, $data, $org, 'beneficiaries', $filters);
     }
 
-    public function exportCampaign(Request $r, string $campaign)
+    public function exportCampaign(Request $r, string $campaign, \App\Modules\Imports\Services\ExportData $data)
     {
         $org = $this->allow($r, 'campaigns.view');
-        $c = DB::table('campaigns')->where('id', $campaign)->where('organization_id', $org)->first();
-        abort_unless($c, 404);
-        $q = DB::table('entitlement_items')->join('entitlements', 'entitlements.id', '=', 'entitlement_items.entitlement_id')->join('aid_types', 'aid_types.id', '=', 'entitlement_items.aid_type_id')
-            ->leftJoin('distribution_assignments', 'distribution_assignments.entitlement_id', '=', 'entitlements.id')->leftJoin('centers', 'centers.id', '=', 'distribution_assignments.center_id')
-            ->leftJoin('beneficiaries', 'beneficiaries.id', '=', 'entitlements.beneficiary_id')->leftJoin('households', 'households.id', '=', 'entitlements.household_id')
-            ->where('entitlements.campaign_id', $c->id);
-        if ($center = $r->query('center_id')) {
-            $q->where('distribution_assignments.center_id', $center);
-        }
-        if ($status = $r->query('status')) {
-            $q->where('entitlements.status', $status);
-        }
-        $rows = $q->orderBy('entitlements.created_at')->get(['beneficiaries.national_id as nid', 'beneficiaries.full_name as name', 'households.code as hcode', 'centers.name as center', 'entitlements.status as st',
-            'aid_types.name as aid', 'entitlement_items.entitled_quantity as e', 'entitlement_items.delivered_quantity as d'])
-            ->map(fn ($x) => [$x->nid, $x->name, $x->hcode, $x->center, $x->st, $x->aid, $x->e, $x->d, number_format((float) $x->e - (float) $x->d, 2, '.', '')]);
+        $filters = $r->validate(['format' => 'nullable|in:csv,xlsx', 'center_id' => 'nullable|uuid', 'status' => 'nullable|string|max:24']);
+        $filters['campaign_id'] = $campaign;
 
-        return $this->download('campaign-' . $c->code . '.csv', ['national_id', 'name', 'household_code', 'center', 'status', 'aid_type', 'entitled', 'delivered', 'remaining'], $rows);
+        return $this->immediateExport($r, $data, $org, 'campaign', $filters);
     }
 
-    private function download(string $name, array $header, $rows)
+    private function immediateExport(Request $r, \App\Modules\Imports\Services\ExportData $data, string $org, string $scope, array $filters)
     {
-        return response(Csv::build($header, $rows), 200, ['Content-Type' => 'text/csv; charset=UTF-8', 'Content-Disposition' => 'attachment; filename="' . $name . '"']);
+        app(\App\Modules\Access\Services\AccessService::class)->audit($r->user(), $org, 'export.requested',
+            $scope === 'campaign' ? 'CampaignExport' : 'BeneficiaryExport', $filters['campaign_id'] ?? null, null,
+            ['format' => $filters['format'] ?? 'csv', 'scope' => $scope, 'campaign' => $scope === 'campaign' ? $data->campaign($org, $filters['campaign_id'])->name : null]);
+
+        return $data->send($org, $scope, $filters, $r->user());
     }
 }

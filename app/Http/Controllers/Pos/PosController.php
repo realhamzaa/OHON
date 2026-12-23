@@ -10,6 +10,8 @@ use App\Modules\Campaigns\Models\Campaign;
 use App\Modules\Campaigns\Models\Entitlement;
 use App\Modules\Core\Models\Center;
 use App\Modules\Distribution\Services\DistributionService;
+use App\Modules\Distribution\Services\PreviousAssistanceRequired;
+use App\Support\LocalizedText;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -22,7 +24,8 @@ class PosController extends Controller
     {
         $user = $request->user();
         $options = [];
-        $memberships = Membership::where('user_id', $user->id)->where('is_active', true)->get();
+        $org = app(\App\Modules\Core\Services\CanonicalOrganization::class)->get()?->id;
+        $memberships = Membership::where('user_id', $user->id)->where('organization_id', $org)->where('is_active', true)->get();
 
         foreach ($memberships->pluck('organization_id')->unique() as $orgId) {
             $campaigns = Campaign::where('organization_id', $orgId)->where('status', 'active')->get();
@@ -47,6 +50,7 @@ class PosController extends Controller
             'campaign' => $campaign, 'center' => $center,
             'lookupUrl' => route('pos.lookup', [$campaign, $center]),
             'deliverUrl' => route('pos.deliver', [$campaign, $center]),
+            'canApproveException' => $this->access->isOrganizationAdmin($request->user(), $campaign->organization_id),
         ]);
     }
 
@@ -87,6 +91,9 @@ class PosController extends Controller
             'recipient' => ['nullable', 'array'],
             'recipient.name' => ['nullable', 'string', 'max:200'],
             'recipient.national_id' => ['nullable', 'string', 'max:30'],
+            'exception_reason' => ['nullable', 'string', 'max:500'],
+            'reviewed_history' => ['nullable', 'array'],
+            'reviewed_history.*' => ['string', 'size:64'],
         ], [
             'entitlement_id.*' => 'الاستحقاق غير صالح.',
             'request_key.*' => 'مفتاح الطلب غير صالح.',
@@ -107,11 +114,22 @@ class PosController extends Controller
             $recipient = null; // proxy box left empty = the head/beneficiary collected
         }
 
-        $receipt = $this->distribution->deliver($campaign, $entitlement, $center->id, $quantities, $data['request_key'], $recipient, $request->user());
+        try {
+            $receipt = $this->distribution->deliver(
+                $campaign, $entitlement, $center->id, $quantities, $data['request_key'], $recipient, $request->user(),
+                $data['exception_reason'] ?? null, $data['reviewed_history'] ?? [],
+            );
+        } catch (PreviousAssistanceRequired $required) {
+            $message = $this->access->isOrganizationAdmin($request->user(), $campaign->organization_id)
+                ? 'راجع سجل المساعدة السابقة وأدخل سبب الاستثناء قبل الاعتماد.'
+                : 'تتطلب هذه المساعدة اعتماد مدير المنظمة. يمكنك تصفير كميتها للمتابعة ببقية البنود.';
+
+            return response()->json(['message' => LocalizedText::display($message), 'previous_assistance' => $required->history], 409);
+        }
 
         return response()->json([
             'ok' => true,
-            'receipt_id' => $receipt->id,
+            'receipt_id' => $receipt->id, 'receipt_reference' => $receipt->public_reference,
             'recipient' => $receipt->recipient_name,
             'remaining' => $this->distribution->lookupRemaining($entitlement),
         ]);
@@ -119,7 +137,8 @@ class PosController extends Controller
 
     private function authorizePos(Request $request, Campaign $campaign, Center $center): void
     {
-        abort_unless($center->organization_id === $campaign->organization_id, 404);
+        abort_unless($campaign->organization_id === app(\App\Modules\Core\Services\CanonicalOrganization::class)->get()?->id, 404);
+        abort_unless($center->organization_id === $campaign->organization_id && $center->is_active, 404);
         abort_unless($this->access->can($request->user(), $campaign->organization_id, 'distribution.deliver', $center->id), 403);
     }
 }

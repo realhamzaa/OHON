@@ -32,7 +32,8 @@ class DemoRename extends Command
                 $n += DB::table('centers')->where('organization_id', $org)->where('code', $code)->update(['name' => $name]);
             }
             foreach (DemoData::NAMES as $i => $name) {
-                $n += DB::table('beneficiaries')->where('organization_id', $org)->where('national_id', (string) (99000001 + $i))->update(['full_name' => $name]);
+                $n += DB::table('beneficiaries')->where('organization_id', $org)->where('national_id', (string) (99000001 + $i))
+                    ->update(['full_name' => $name, 'full_name_ar' => $name]);
             }
         });
         $this->info("Renamed {$n} rows. (Old demo data keeps its old structure; only names changed. New installs get the full Gaza hierarchy.)");

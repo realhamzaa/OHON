@@ -46,9 +46,9 @@ class EntitlementService
             }
             $created = 0;
 
-            foreach ($q->get() as $b) {
+            foreach ($q->lazyById(500) as $b) {
                 $membership = HouseholdMember::where('beneficiary_id', $b->id)->whereNull('left_at')->first();
-                $size = $membership ? HouseholdMember::where('household_id', $membership->household_id)->whereNull('left_at')->count() : null;
+                $size = $membership ? $membership->household->currentMembers()->count() + $membership->household->currentResidents()->count() : null;
 
                 foreach ($items as $item) {
                     if (! $this->eligibility->isEligible($b, $item->eligibility_rules)) {
@@ -64,6 +64,9 @@ class EntitlementService
                         );
                         $qty = (float) $item->base_quantity + (float) $item->per_member_quantity * $size;
                     } else {
+                        if ($membership) {
+                            continue;
+                        }
                         $e = Entitlement::firstOrCreate(
                             ['campaign_id' => $c->id, 'beneficiary_id' => $b->id],
                             ['organization_id' => $c->organization_id, 'member_count' => 1],
@@ -72,7 +75,8 @@ class EntitlementService
                     }
                     $ei = EntitlementItem::firstOrCreate(
                         ['entitlement_id' => $e->id, 'aid_type_id' => $item->aid_type_id],
-                        ['organization_id' => $c->organization_id, 'entitled_quantity' => $qty],
+                        ['organization_id' => $c->organization_id, 'entitled_quantity' => $qty,
+                            'eligibility_snapshot'=>json_encode($item->eligibility_rules,JSON_THROW_ON_ERROR)],
                     );
                     $created += $ei->wasRecentlyCreated ? 1 : 0;
                 }
@@ -82,6 +86,39 @@ class EntitlementService
         });
     }
 
+    public function recheckEligibility(Entitlement $entitlement,array $typeIds): array
+    {
+        $items=EntitlementItem::where('entitlement_id',$entitlement->id)->whereIn('aid_type_id',$typeIds)->get();
+        $people=Beneficiary::where('organization_id',$entitlement->organization_id)->where('is_active',true);
+        if ($entitlement->beneficiary_id) {
+            $people->whereKey($entitlement->beneficiary_id);
+        } else {
+            $people->whereIn('id',HouseholdMember::where('household_id',$entitlement->household_id)->whereNull('left_at')->select('beneficiary_id'));
+        }
+        $evidence = [];
+        foreach ($items as $item) {
+            if ($item->eligibility_snapshot === null) {
+                $evidence[] = ['item_id'=>$item->id,'aid_type_id'=>$item->aid_type_id,'reason'=>'legacy_entitlement'];
+                continue;
+            }
+            $rules = json_decode($item->eligibility_snapshot,true,flags:JSON_THROW_ON_ERROR);
+            $matched = null;
+            foreach ((clone $people)->lazyById(100) as $person) {
+                $decision = $this->eligibility->decision($person,$rules);
+                if ($decision['matches']) {
+                    $matched = ['beneficiary_id'=>$person->id] + $decision;
+                    break;
+                }
+            }
+            if (!$matched) {
+                throw ValidationException::withMessages(['eligibility'=>__('لم يعد السجل يطابق شروط الاستحقاق المحفوظة للحملة.')]);
+            }
+            $evidence[] = ['item_id'=>$item->id,'aid_type_id'=>$item->aid_type_id] + $matched;
+        }
+
+        return $evidence;
+    }
+
     /**
      * Record a (possibly partial) delivery: [aid_type_id => quantity]. Locks the entitlement
      * rows so two devices cannot deliver the same quantity twice.
@@ -89,14 +126,20 @@ class EntitlementService
     public function recordDelivery(Entitlement $e, array $quantities, ?User $actor = null, ?string $centerId = null, ?string $receiptId = null): Entitlement
     {
         return DB::transaction(function () use ($e, $quantities, $actor, $centerId, $receiptId) {
+            $campaign = Campaign::whereKey($e->campaign_id)->lockForUpdate()->firstOrFail();
             $e = Entitlement::whereKey($e->id)->lockForUpdate()->firstOrFail();
-            $campaign = Campaign::findOrFail($e->campaign_id);
 
             if ($campaign->status !== 'active') {
                 throw ValidationException::withMessages(['campaign' => 'التسليم مسموح فقط أثناء كون الحملة نشطة.']);
             }
             if ($e->status === 'closed' || $e->status === 'complete') {
                 throw ValidationException::withMessages(['entitlement' => 'الاستحقاق ' . (['complete' => 'مكتمل', 'closed' => 'مغلق'][$e->status] ?? $e->status) . ' ولا يمكن التسليم عليه.']);
+            }
+            if ($e->beneficiary_id) {
+                Beneficiary::whereKey($e->beneficiary_id)->lockForUpdate()->firstOrFail();
+                if (HouseholdMember::where('beneficiary_id', $e->beneficiary_id)->whereNull('left_at')->exists()) {
+                    throw ValidationException::withMessages(['entitlement' => __('عضو الأسرة يستلم من خلال استحقاق أسرته فقط.')]);
+                }
             }
             $items = EntitlementItem::where('entitlement_id', $e->id)->lockForUpdate()->get()->keyBy('aid_type_id');
             $any = false;
@@ -127,10 +170,33 @@ class EntitlementService
             $complete = $items->every(fn ($i) => self::cents($i->delivered_quantity) >= self::cents($i->entitled_quantity));
             $e->status = $complete ? 'complete' : 'partial';
             $e->save();
-            $this->access->audit($actor, $e->organization_id, 'entitlement.delivery_recorded', 'Entitlement', $e->id, null, ['quantities' => $quantities, 'status' => $e->status]);
+            $this->access->audit($actor, $e->organization_id, 'entitlement.delivery_recorded', 'Entitlement', $e->id, null, [
+                'quantities' => $quantities, 'status' => $e->status, 'center_id' => $centerId, 'receipt_id' => $receiptId,
+            ]);
 
             return $e;
         });
+    }
+
+    /** Recompute delivered quantities while preserving the original ledger lines. */
+    public function reverseReceipt(Entitlement $entitlement, string $receiptId): void
+    {
+        $items = EntitlementItem::where('entitlement_id', $entitlement->id)->lockForUpdate()->get()->keyBy('id');
+        $lines = EntitlementDelivery::where('organization_id', $entitlement->organization_id)
+            ->where('entitlement_id', $entitlement->id)->where('receipt_id', $receiptId)->get();
+        foreach ($lines->groupBy('entitlement_item_id') as $itemId => $deliveries) {
+            $item = $items->get($itemId);
+            $deduction = $deliveries->sum(fn ($line) => self::cents($line->quantity));
+            if (! $item || $deduction > self::cents($item->delivered_quantity)) {
+                throw ValidationException::withMessages(['receipt' => \App\Support\LocalizedText::display('كميات الإيصال لا تطابق سجل الاستحقاق.')]);
+            }
+            $item->update(['delivered_quantity' => number_format((self::cents($item->delivered_quantity) - $deduction) / 100, 2, '.', '')]);
+        }
+        if ($entitlement->status !== 'closed' && $lines->isNotEmpty()) {
+            $complete = $items->every(fn ($item) => self::cents($item->remaining()) === 0);
+            $partial = $items->contains(fn ($item) => self::cents($item->delivered_quantity) > 0);
+            $entitlement->update(['status' => $complete ? 'complete' : ($partial ? 'partial' : 'open')]);
+        }
     }
 
     /** Close without full delivery. Needs a reason and the entitlements.close permission. Undelivered stays undelivered. */

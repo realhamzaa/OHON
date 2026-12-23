@@ -114,7 +114,7 @@ class Milestone11Test extends TestCase
         [, $other] = $this->orgAdmin('other');
         $svc = new DocumentService();
         $d = $svc->issue($o->id, 'EVT', $svc->buildEvent('t', 'x'), ['source' => 'event'], $u);
-        $this->actingAs($other)->get("/admin/documents/{$d->id}")->assertNotFound();
+        $this->actingAs($other)->get("/admin/documents/{$d->id}")->assertForbidden();
 
         $clerk = User::factory()->create();
         Membership::create(['user_id' => $clerk->id, 'organization_id' => $o->id, 'role_id' => RoleTemplates::ensure($o->id, 'distribution_clerk')->id]);
@@ -270,11 +270,11 @@ class Milestone11Test extends TestCase
     {
         [$o, $u] = $this->orgAdmin();
         $this->portalOn();
-        (new BeneficiaryService())->create($o->id, ['full_name' => 'قديم', 'national_id' => '800', 'phone' => '0599123456']);
+        (new BeneficiaryService())->create($o->id, ['full_name' => 'قديم', 'national_id' => '800', 'phone' => '0599123456','date_of_birth'=>'1980-01-02']);
 
-        $this->post('/portal/me', ['national_id' => '800', 'phone' => '0599123456'])->assertOk()->assertSee('قديم');
-        $this->post('/portal/me', ['national_id' => '800', 'phone' => '0590000000'])->assertOk()->assertDontSee('قديم')->assertSee('لم نجد');
-        $this->post('/portal/me', ['national_id' => '801', 'phone' => '0599123456'])->assertOk()->assertSee('لم نجد'); // same answer as wrong phone
+        $this->post('/portal/me', ['national_id'=>'800','phone'=>'0599123456','birth'=>'1980-01-02'])->assertOk()->assertSee('قديم');
+        $this->post('/portal/me', ['national_id'=>'800','phone'=>'0590000000','birth'=>'1980-01-02'])->assertOk()->assertDontSee('قديم')->assertSee('تعذّر التحقق');
+        $this->post('/portal/me', ['national_id'=>'801','phone'=>'0599123456','birth'=>'1980-01-02'])->assertOk()->assertSee('تعذّر التحقق');
 
         $this->post('/portal/request', ['type' => 'update', 'national_id' => '800', 'full_name' => 'جديد', 'phone' => '0599123456'])->assertOk();
         $req = DB::table('portal_requests')->first();
@@ -285,7 +285,8 @@ class Milestone11Test extends TestCase
 
         $this->post('/portal/request', ['type' => 'update', 'national_id' => '800', 'full_name' => 'جديد', 'phone' => '0599123456'])->assertOk();
         $req2 = DB::table('portal_requests')->where('status', 'pending')->first();
-        $this->actingAs($u)->post("/admin/portal-requests/{$req2->id}/approve")->assertRedirect();
+        $this->actingAs($u)->post("/admin/portal-requests/{$req2->id}/approve")->assertSessionHasErrors('reason');
+        $this->post("/admin/portal-requests/{$req2->id}/approve",['manual_review'=>1,'reason'=>'Verified in person'])->assertRedirect();
         $this->assertSame('جديد', Beneficiary::where('national_id', '800')->value('full_name'));
         $this->assertTrue(DB::table('beneficiary_histories')->exists()); // old value kept in history
     }
@@ -297,16 +298,16 @@ class Milestone11Test extends TestCase
         [$o, $u] = $this->orgAdmin();
         $city = (new AreaService())->create($o->id, 'city', 'غزة', 'C1');
         (new AreaService())->create($o->id, 'neighborhood', 'الرمال', 'N1', $city->id);
-        $csv = "national_id,full_name,city,neighborhood,landmark\n501,A,غزة,الرمال,قرب المسجد\n502,B,مدينة وهمية,,\n503,C,,,\n";
+        $csv = "national_id,full_name,city,neighborhood,landmark\n000000501,A,غزة,الرمال,قرب المسجد\n000000502,B,مدينة وهمية,,\n000000503,C,,,\n";
         $this->actingAs($u)->post('/admin/imports', ['type' => 'beneficiaries', 'file' => UploadedFile::fake()->createWithContent('b.csv', $csv)])->assertRedirect();
         $batch = DB::table('import_batches')->first();
-        $this->assertSame('invalid', DB::table('import_rows')->where('national_id', '502')->value('status'));
+        $this->assertSame('invalid', DB::table('import_rows')->where('national_id', '000000502')->value('status'));
         $this->actingAs($u)->post("/admin/imports/{$batch->id}/confirm")->assertRedirect();
-        $a = Beneficiary::where('national_id', '501')->firstOrFail();
+        $a = Beneficiary::where('national_id', '000000501')->firstOrFail();
         $this->assertNotNull($a->override_area_id);
         $this->assertSame('قرب المسجد', $a->override_address_line);
-        $this->assertNull(Beneficiary::where('national_id', '503')->value('override_area_id'));
-        $this->assertNull(Beneficiary::where('national_id', '502')->first());
+        $this->assertNull(Beneficiary::where('national_id', '000000503')->value('override_area_id'));
+        $this->assertNull(Beneficiary::where('national_id', '000000502')->first());
         $this->actingAs($u)->get('/admin/imports/template')->assertOk()->assertSee('landmark');
     }
 

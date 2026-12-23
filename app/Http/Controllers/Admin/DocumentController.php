@@ -24,6 +24,7 @@ class DocumentController extends AdminController
             $q->where('status', $s);
         }
         $receipts = DB::table('distribution_receipts')->join('campaigns', 'campaigns.id', '=', 'distribution_receipts.campaign_id')->where('distribution_receipts.organization_id', $org)
+            ->whereNull('distribution_receipts.cancelled_at')
             ->orderByDesc('distribution_receipts.created_at')->limit(15)->get(['distribution_receipts.id', 'distribution_receipts.recipient_name', 'distribution_receipts.created_at', 'campaigns.name as campaign']);
 
         return view('admin.documents.index', ['docs' => $q->orderByDesc('issued_at')->orderByDesc('seq')->paginate(20)->withQueryString(), 'receipts' => $receipts, 'reports' => ReportService::REPORTS]);
@@ -32,10 +33,10 @@ class DocumentController extends AdminController
     public function issueReport(Request $r)
     {
         $org = $this->allow($r, 'documents.manage');
-        $d = $this->validateAr($r, ['key' => 'required|string|max:40'], ['key' => 'التقرير']);
+        $d = $this->validateAr($r, ['key' => 'required|string|max:40','campaign_id'=>'nullable|uuid','area_id'=>'nullable|uuid'], ['key' => 'التقرير']);
         abort_unless(isset(ReportService::REPORTS[$d['key']]), 404);
         $this->allow($r, ReportService::REPORTS[$d['key']]['perm']);
-        $filters = $r->only(['campaign_id', 'national_id', 'from', 'to', 'action']);
+        $filters = $r->only(['campaign_id', 'area_id', 'national_id', 'from', 'to', 'action']);
         $doc = $this->svc->issue($org, 'REP', $this->svc->buildReport($org, $d['key'], $filters), ['source' => 'report', 'key' => $d['key'], 'filters' => $filters], $r->user());
 
         return redirect()->route('admin.documents.show', $doc->id)->with('ok', 'تم إصدار الوثيقة ' . $doc->number);

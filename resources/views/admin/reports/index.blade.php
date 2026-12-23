@@ -1,11 +1,14 @@
 @extends('layouts.app')
-@section('title', 'التقارير')
+@section('title', __('التقارير'))
 @section('content')
-<h1 class="mb-3 text-xl font-bold">التقارير</h1>
-<div class="space-y-2">
-    @foreach ($list as $key => $m)
-        <a href="{{ route('admin.reports.show', $key) }}" class="block card !p-3 hover:bg-slate-50">{{ $m['title'] }}</a>
+<x-page-heading :title="__('التقارير')" />
+<div class="module-grid">
+    @foreach ($list as $key => $report)
+        <a href="{{ route('admin.reports.show', $key) }}" class="card module-link">
+            <span class="section-mark" aria-hidden="true">{{ $key === 'audit' ? '↻' : '▥' }}</span>
+            <strong>{{ \App\Support\LocalizedText::display($report['title']) }}</strong>
+            <span class="crumb-divider" aria-hidden="true"></span>
+        </a>
     @endforeach
 </div>
-<p class="mt-4 text-sm text-slate-600">للحصول على PDF: افتح التقرير ثم اضغط «طباعة» واختر «حفظ بصيغة PDF». للحصول على Excel: «تنزيل CSV» (يفتح مباشرة في Excel).</p>
 @endsection

@@ -151,12 +151,11 @@ class AdminTest extends TestCase
     {
         $o = $this->org();
         $a = $this->admin($o);
-        $this->actingAs($a)->post('/admin/geo/centers', ['name' => 'C1', 'code' => 'X'])->assertSessionHasNoErrors();
-        $this->actingAs($a)->post('/admin/geo/centers', ['name' => 'C2', 'code' => 'X'])->assertSessionHasErrors('code');
-        $center = Center::firstOrFail();
-
         $this->actingAs($a)->post('/admin/geo/areas', ['level' => 'city', 'name' => 'City', 'code' => 'CT'])->assertSessionHasNoErrors();
         $city = Area::firstOrFail();
+        $this->actingAs($a)->post('/admin/geo/centers', ['name' => 'C1', 'code' => 'X', 'geo_path'=>[$city->id]])->assertSessionHasNoErrors();
+        $this->actingAs($a)->post('/admin/geo/centers', ['name' => 'C2', 'code' => 'X', 'geo_path'=>[$city->id]])->assertSessionHasErrors('code');
+        $center = Center::firstOrFail();
         $this->actingAs($a)->post('/admin/geo/areas', ['level' => 'other', 'custom_level' => 'block', 'name' => 'B', 'code' => 'B1', 'parent_id' => $city->id])->assertSessionHasNoErrors();
         $this->assertSame('block', Area::where('code', 'B1')->first()->level);
 
@@ -246,7 +245,9 @@ class AdminTest extends TestCase
         $a = $this->admin($o);
         $center = Center::create(['organization_id' => $o->id, 'name' => 'c', 'code' => 'C']);
 
+        $area=(new AreaService())->create($o->id,'city','Fixture City','STAFF');
         $this->actingAs($a)->post('/admin/users', [
+            'national_id'=>'000000701','date_of_birth'=>'1990-12-10','gender'=>'male','mobile'=>'0591234567','geo_path'=>[$area->id],'address_line'=>'Fixture address',
             'name' => 'Clerk', 'email' => 'clerk@example.com', 'username' => 'Clerk.One', 'template' => 'distribution_clerk',
             'center_id' => $center->id, 'password' => 'temp-pass-123',
         ])->assertSessionHasNoErrors();

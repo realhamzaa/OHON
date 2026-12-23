@@ -11,7 +11,8 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
-        $middleware->appendToGroup('web', \App\Http\Middleware\SecurityHeaders::class);
+        $middleware->appendToGroup('web', [\App\Http\Middleware\SetLocale::class, \App\Http\Middleware\SecurityHeaders::class]);
+        $middleware->prependToPriorityList(IlluminateRoutingMiddlewareSubstituteBindings::class, AppHttpMiddlewareSetLocale::class);
         $middleware->alias([
             'ohon.ready' => \App\Http\Middleware\EnsureAccountReady::class,
             'ohon.orgwide' => \App\Http\Middleware\EnsureOrgWide::class,
