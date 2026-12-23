@@ -51,9 +51,10 @@ class DashboardController extends AdminController
             // Warehouse limits come from the server, never from the request.
             $run['_warehouses'] = app(\App\Modules\Inventory\Services\InventoryService::class)->accessibleWarehouseIds($org, $r->user());
         }
-        $rep = $this->reports->run($key, $org, $run);
+        $csv = $r->query('format') === 'csv';
+        $rep = $this->reports->run($key, $org, $run, export: $csv);
 
-        if ($r->query('format') === 'csv') {
+        if ($csv) {
             return app(ExportData::class)->sendPrepared('report', ['report_key' => $key] + $filters, 'report-'.$key, $rep['columns'], $rep['rows']);
         }
 
