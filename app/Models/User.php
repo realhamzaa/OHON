@@ -24,6 +24,12 @@ class User extends Authenticatable
         'password',
     ];
 
+    /** Defaults also apply to freshly created in-memory models (the DB defaults are not loaded back). */
+    protected $attributes = [
+        'is_active' => true,
+        'must_change_password' => false,
+    ];
+
     /**
      * The attributes that should be hidden for serialization.
      *
@@ -32,6 +38,7 @@ class User extends Authenticatable
     protected $hidden = [
         'password',
         'remember_token',
+        'photo_path',
     ];
 
     /**
@@ -44,6 +51,9 @@ class User extends Authenticatable
         return [
             'email_verified_at' => 'datetime',
             'password' => 'hashed',
+            'is_active' => 'boolean',
+            'must_change_password' => 'boolean',
+            'last_login_at' => 'datetime',
         ];
     }
 }

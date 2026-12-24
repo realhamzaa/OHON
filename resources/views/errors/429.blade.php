@@ -1,0 +1,1 @@
+@include('errors.layout', ['code' => '429', 'title' => \App\Support\LocalizedText::display('طلبات كثيرة'), 'message' => \App\Support\LocalizedText::display('تم إرسال طلبات كثيرة خلال وقت قصير. انتظر دقيقة ثم حاول مرة أخرى.')])

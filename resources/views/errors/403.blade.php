@@ -1,0 +1,1 @@
+@include('errors.layout', ['code' => '403', 'title' => \App\Support\LocalizedText::display('غير مسموح'), 'message' => \App\Support\LocalizedText::display('ليست لديك صلاحية لفتح هذه الصفحة. إذا كنت تحتاجها، اطلب من مدير النظام.')])

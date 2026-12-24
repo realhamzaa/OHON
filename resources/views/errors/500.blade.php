@@ -1,0 +1,1 @@
+@include('errors.layout', ['code' => '500', 'title' => \App\Support\LocalizedText::display('حدث خطأ في النظام'), 'message' => \App\Support\LocalizedText::display('حدث خطأ غير متوقع. لم تُفقد بياناتك. حاول مرة أخرى، وإذا تكرر الخطأ أبلغ مدير النظام.')])

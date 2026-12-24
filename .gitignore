@@ -22,3 +22,23 @@
 Homestead.json
 Homestead.yaml
 Thumbs.db
+# Local credentials, reports, database snapshots and licensed fonts
+.env.*
+!.env.example
+*.sqlite
+*.sqlite3
+*.sqlite-*
+*.dump
+*.sql
+*.bak
+*.zip
+*.7z
+*.rar
+*.docx
+*.xlsx
+*.pem
+/resources/fonts/*.ttf
+/resources/fonts/*.otf
+/storage/backup*/
+/storage/app/private/*
+!/storage/app/private/.gitignore

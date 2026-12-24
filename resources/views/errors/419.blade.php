@@ -1,0 +1,1 @@
+@include('errors.layout', ['code' => '419', 'title' => \App\Support\LocalizedText::display('انتهت صلاحية الصفحة'), 'message' => \App\Support\LocalizedText::display('انتهت الجلسة أو بقيت الصفحة مفتوحة وقتاً طويلاً. ارجع وحدّث الصفحة ثم حاول مرة أخرى.')])
