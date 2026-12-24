@@ -1,92 +1,106 @@
-# OHON
+# OHON · Humanitarian Aid Distribution
 
-نظام توزيع المساعدات الإنسانية (Offline Humanitarian Operations Network). مشروع تخرج.
-Laravel 12 + PHP 8.2 + PostgreSQL 16 + Blade + Tailwind CSS. الواجهة تدعم العربية RTL والإنجليزية LTR.
+OHON helps field teams decide who can collect aid, where to collect it and what remains available. Staff at several distribution centres share one local server, so they can keep working when internet access is unreliable.
 
-## ما هو
-منظومة لإدارة المستفيدين والأسر، والحملات والاستحقاقات، وتوزيع المساعدات في المراكز (نقطة توزيع POS)، والمخزون، والتقارير والوثائق الرسمية، والنسخ الاحتياطي، وبوابة المستفيدين. تعمل على شبكة محلية (LAN).
+**Laravel 12 · PHP 8.2 · PostgreSQL · Blade · Tailwind CSS · Arabic and English**
 
-## التشغيل للتطوير (Windows / PowerShell)
-```
+[Run the demo](#run-the-demo) · [Explore the code](#explore-the-code) · [Testing](#testing) · [الدليل بالعربية](README.ar.md)
+
+![OHON distribution desk showing a fictional household and its remaining shelter kit allocation](docs/screenshots/distribution.png)
+
+*The distribution desk shows the household, assigned centre and remaining quantity before staff confirm a handover. All screenshots use fictional records.*
+
+## From registration to receipt
+
+1. **Register a household.** Staff can enter names in Arabic and English, link family members or review a registration submitted through a public form. A spreadsheet preview flags identity conflicts before an import changes records.
+2. **Plan a campaign.** Choose eligible areas, calculate allocations per person or household, then assign collection centres and dates within daily capacity.
+3. **Check previous assistance.** If a family received the same type of aid through another campaign in the organisation, staff see the earlier delivery. An organisation manager must record a reason to authorise an exception.
+4. **Record the handover.** Staff find the recipient by ID or QR code and issue a receipt. A cancellation preserves the original record. The manager can record a stock return when the goods actually come back.
+
+| Campaign and centre assignments | Spreadsheet review before import |
+| --- | --- |
+| [![An active shelter campaign with household allocations and centre assignments](docs/screenshots/campaign.png)](docs/screenshots/campaign.png) | [![Import preview showing valid rows, duplicate IDs and family relationship checks](docs/screenshots/import-review.png)](docs/screenshots/import-review.png) |
+
+## Explore the code
+
+OHON stands for **Offline Humanitarian Operations Network**. One Laravel application serves an organisation and its centres over a local network. Each workstation needs a connection to that server. The interface switches between right-to-left Arabic and left-to-right English.
+
+| Engineering decision | Implementation |
+| --- | --- |
+| Keep household membership history when reviewing prior assistance | [Assistance history](app/Modules/Distribution/Services/AssistanceHistory.php) and [previous assistance](app/Modules/Distribution/Services/PreviousAssistance.php) |
+| Separate eligibility calculations from centre and date assignments | [Eligibility rules](app/Modules/Campaigns/Services/EligibilityRules.php) and [assignment service](app/Modules/Distribution/Services/AssignmentService.php) |
+| Keep receipt lines, allocation changes and stock movements consistent | [Distribution service](app/Modules/Distribution/Services/DistributionService.php) and [cancellation service](app/Modules/Distribution/Services/CancelDelivery.php) |
+| Move large spreadsheet operations out of HTTP requests | [Import workflow](app/Modules/Imports/Services/ImportService.php) and [queue jobs](app/Jobs) |
+
+## Run the demo
+
+Use a new local installation with an empty PostgreSQL database. The demo adds fictional people and an active campaign to the organisation you create.
+
+**Requirements** · PHP 8.2 with PostgreSQL, mbstring, ZIP and XMLReader support, Composer 2, PostgreSQL 16, Node.js 22.12+ and npm. The commands below use PowerShell.
+
+### 1. Install dependencies
+
+```powershell
+git clone https://github.com/realhamzaa/OHON.git
+cd OHON
 composer install
-copy .env.example .env
+Copy-Item .env.example .env
 php artisan key:generate
-```
-أنشئ قاعدة PostgreSQL باسم `ohon` واضبط `DB_*` في `.env`، ثم:
-```
-php artisan migrate
-php artisan ohon:setup admin@example.com --username=admin --name="Admin" --org="My Org" --center="Main Center"
 npm ci
 npm run build
-php artisan serve
 ```
-لا تستخدم `php artisan migrate:fresh` ولا `db:wipe` على قاعدة فيها بيانات.
-بعد أي تحديث يضيف صلاحيات: `php artisan ohon:sync-permissions`.
 
-## من التسجيل إلى التسليم
+### 2. Connect a local database
 
-1. سجّل الأسرة أو استقبل طلب تسجيل عبر النموذج العام. راجع الهوية والعنوان وصلات القرابة.
-2. اربط المناطق بالمراكز وحدّد أهلية الحملة وطريقة حساب الحصة للفرد أو الأسرة.
-3. ولّد الاستحقاقات. اختر أيام التوزيع والسعة اليومية لكل مركز وسياسة التسليم المبكر.
-4. عند نقل حجز، يُحفظ اليوم إن توفرت سعة، ثم يبحث النظام عن أول يوم متاح. يمكنك اختيار يوم محدد. يظل الحجز السابق قائمًا عند تعذّر النقل.
-5. راجع المساعدات السابقة داخل المنظمة قبل إصدار الإيصال. تُحتسب عضوية الشخص في الأسرة وقت التسليم، بما فيها العضوية بالهوية دون ملف مستقل. تستبعد المساعدات الملغاة.
-6. تصدير تقارير الحركات والتدقيق والاستيراد يشمل كل الصفوف المطابقة للفلاتر، بينما تعرض الشاشة أحدث 1000 حركة أو 500 سجل.
+Create an empty database such as `ohon_demo`. Edit `.env` to match your local PostgreSQL installation. Set `DB_USERNAME` and `DB_PASSWORD` locally and keep the file private.
 
-تعمل سياسة الموعد على مستوى الحملة. الإعداد الافتراضي يعرض تنبيهًا ويسمح بالتسليم المبكر. خيار المنع يفرض التاريخ في الخادم. يمكن للمخوّل تعديل السياسة بعد الاعتماد مع تطبيق مسار الموافقات المفعّل.
-
-## تنظيم المشروع
-
-- app/Modules يضم خدمات التطبيق ونماذج البيانات حسب المجال.
-- app/Http يربط الصلاحيات والتحقق من الطلبات بالخدمات.
-- resources/views وlang يحتويان على الواجهات والنصوص.
-- docs يضم أدلة التشغيل، وتوجد ملاحظات المراحل السابقة في docs/history.
-- تعتمد واجهة النسخة العامة على خطوط النظام. يمكن إضافة ملفات الخط المرخّصة محليًا في resources/fonts قبل بناء الواجهة.
-
-## الأدوار
-- مدير المنظمة: كل الصلاحيات داخل منظمته. تعتمد النسخة الحالية منظمة تشغيل واحدة في كل تثبيت وتفصل صلاحيات المراكز.
-- مدير مركز: يرى مركزه فقط من `/center` (مستفيدوه وموظفوه ومخزونه).
-- موظف توزيع: نقطة التوزيع `/pos` لمركزه.
-- أدوار جاهزة أخرى: مدير حملات، مدخل بيانات، أمين مستودع (يرى المستودعات المعيّنة له فقط).
-
-## الاختبارات
-الاختبارات العادية تعمل على SQLite في الذاكرة ولا تلمس قاعدة بياناتك:
+```dotenv
+APP_NAME=OHON
+APP_URL=http://127.0.0.1:8000
+DB_CONNECTION=pgsql
+DB_HOST=127.0.0.1
+DB_PORT=5432
+DB_DATABASE=ohon_demo
+QUEUE_CONNECTION=database
+DB_QUEUE_RETRY_AFTER=300
 ```
+
+### 3. Create the organisation and sample campaign
+
+```powershell
+php artisan migrate
+php artisan ohon:setup admin@example.com --username=admin --name="Demo Admin" --org="OHON Demo" --center="Main Centre"
+php artisan ohon:demo admin@example.com --mark-organization
+php artisan serve --host=127.0.0.1 --port=8000
+```
+
+Set the temporary password when prompted. Open [the local app](http://127.0.0.1:8000), sign in with `admin@example.com` and change the password on first login. The demo command prints sample IDs for 25 people.
+
+Open **Distribution point** at [`/pos`](http://127.0.0.1:8000/pos), choose the active demo campaign and the Gaza City centre (مركز توزيع مدينة غزة), then search for `DEMO-000001`. Review the household allocation and confirm a delivery. Look up the same ID again to check the remaining balance.
+
+### 4. Process large files
+
+Start the database queue worker in a second terminal. Run the scheduler in a third terminal to process scheduled tasks such as the cleanup of expired exports. Configure the backup settings in the [deployment guide](docs/DEPLOYMENT-AR.md) before enabling scheduled backups.
+
+```powershell
+php artisan queue:work database --queue=imports,exports,default --timeout=240
+```
+
+```powershell
+php artisan schedule:work
+```
+
+## Testing
+
+The default suite uses SQLite in memory and requires the PDO SQLite extension. For PostgreSQL, create a separate database named `ohon_test` and use the dedicated configuration. Keep test credentials separate from operational data.
+
+```powershell
 php artisan test
-```
-اختبار على PostgreSQL حقيقي: أنشئ قاعدة **منفصلة** اسمها `ohon_test` (يجب أن ينتهي الاسم بـ `_test`، وإلا يرفض الاختبار العمل) ثم:
-```
 php artisan test --configuration=phpunit.pgsql.xml
 ```
-تستخدم الاختبارات ترحيلات قاعدة الاختبار وتعزل بيانات كل حالة داخل معاملة.
 
-## تسجيل الأسر وإدارة الملفات
-- افتح «الأسر ← تسجيل أسرة» لإنشاء سجل الأسرة وربطه بالمستفيدين وحفظ عنوانها. يمكن ربط مستفيد موجود أو تسجيله ضمن العملية إذا كانت لديك صلاحية إدارة المستفيدين.
-- في تسجيل المستفيد أو إضافته إلى أسرة، يمكن إدخال الاسم بالعربية والإنجليزية في حقلين مستقلين. يكفي اسم بإحدى اللغتين. يبحث السجل في الاسمين والاسم المحفوظ سابقًا. تبقى الأسماء الأصلية كما كُتبت؛ ينقل الترحيل الاسم العربي أو اللاتيني الواضح إلى حقل اللغة المناسب، ويترك الاسم المختلط أو غير المصنّف ضمن الاسم الأصلي.
-- قالب المستفيدين يقبل `full_name_ar` و`full_name_en`، وتبقى ملفات `full_name` القديمة صالحة. الخانة الفارغة في ملف الاستيراد لا تمحو الاسم الموجود. يتضمن تصدير CSV وXLSX عمودَي الاسم مع العمود القديم للتوافق.
-- في سجلّ المستفيدين، اختر حقل البحث عند استعمال رقم هاتف أو مرجع أسرة أو هوية من قارئ QR. بحث الاسم يطابق بداية الاسم الكامل.
-- يحتوي قالب Excel الرسمي على ورقتين للبيانات، المستفيدون والأبناء. يمكن كتابة الاسم في العمود C أو إدخال الاسمين بالعربية والإنجليزية في آخر كل ورقة. يحتفظ القالب بالأرقام التسلسلية كقيم، ويتجاهل المستورد صيغ الترقيم ويرفض المعادلات في حقول البيانات. تبقى القوالب القديمة وملفات CSV مدعومة. تُرسل ملفات XLSX وملفات CSV الأكبر من 256 KiB إلى طابور المعاينة، ويُرسل تأكيد الدفعات التي تتجاوز ١٬٥٠٠ صف إلى طابور التنفيذ. صيغ التصدير المتاحة CSV وXLSX. تتطلب قراءة XLSX امتدادي PHP ‏`zip` و`xmlreader`. عند استخدام طابور قاعدة البيانات شغّل عامل Laravel مثل `php artisan queue:work --queue=imports,exports,default --timeout=240`، واضبط `DB_QUEUE_RETRY_AFTER` على 300 ثانية أو أكثر. تبقى الدفعة في سجل الاستيراد ويمكن تحديث حالتها منه.
-- يعرض المشروع أسماء المناطق بالعربية والإنجليزية. مصادر جغرافية العرض التجريبي تشمل [التعداد الفلسطيني](https://www.pcbs.gov.ps/downloads/book2383.pdf#page=129) و[دليل رموز التجمعات لدى الجهاز المركزي للإحصاء الفلسطيني](https://microdata.pcbs.gov.ps/PCBS-Metadata-en-v5.2/index.php/catalog/726/variable/V4). الهويات والهواتف التي يبدأ معرّفها بـ `DEMO-` اصطناعية. استخدم `--mark-organization` مع أمر `ohon:demo` عند تهيئة منظمة مخصصة للعرض التجريبي.
+Start with the [demo data tests](tests/Feature/DemoDataTest.php), [distribution tests](tests/Feature/DistributionTest.php) and [centre access tests](tests/Feature/CenterManagerTest.php).
 
-## التشغيل الفعلي والنسخ الاحتياطي
-- `docs/DEPLOYMENT-AR.md` تشغيل على خادم محلي.
-- `docs/DEPLOYMENT-CHECKLIST-AR.md` قائمة التشغيل الحقيقي.
-- [معمارية OHON وقاموس البيانات وحالة الوحدات والقيود ونتائج الاختبار](docs/ARCHITECTURE-AR.md).
-- `php artisan ohon:check` فحص جاهزية الخادم (لا يغيّر شيئاً).
-- `php artisan ohon:backup` نسخة احتياطية مشفّرة.
+## Deployment and documentation
 
-## الأمان باختصار
-صلاحيات تُفحص في الخادم، عزل كامل بين المنظمات، سجل تدقيق للإضافة فقط، نسخ مشفرة، وثائق موقّعة. لا تضع `.env` في Git.
-
-
-## لغة الواجهة والتصدير في الخلفية
-
-يمكن تبديل لغة الواجهة من الشريط العلوي. تُحفظ العربية باتجاه RTL والإنجليزية باتجاه LTR في الجلسة.
-
-تظهر طلبات التصدير في «ملفات التصدير». روابط التنزيل القديمة تفتح الملفات الصغيرة مباشرة (حتى 2,000 صف) وتعرض طلب تجهيز للملفات الأكبر. يمكن إرسال طلب تجهيز مباشرة من شاشة الاستيراد أو صفحة الحملة. يبقى الملف في التخزين الخاص لمدة 24 ساعة ثم تنظفه مهام Laravel المجدولة.
-
-يشغّل العامل الطابورين المخصّصين لهذه العمليات باستخدام `php artisan queue:work database --queue=imports,exports --timeout=240`. يجب أن تزيد مهلة إعادة حجز وظائف قاعدة البيانات على مهلة العامل.
-
-## تنبيه المساعدة السابقة وإلغاء التسليم
-
-- عند إدخال كمية لنوع مساعدة سبق تسليمه داخل المنظمة، تعرض نقطة التوزيع آخر عملية وعدد العمليات السابقة، بما في ذلك الحملات الأخرى. يعتمد مدير المنظمة الاستثناء من حسابه بعد مراجعة التنبيه وإدخال السبب. يمكن للموظف تصفير كمية البند المكرر لتسليم بقية البنود.
-- من «الحملات ← الحملة ← إيصالات التسليم» يستطيع مدير المنظمة إلغاء إيصال مع ذكر السبب. يحفظ النظام الإيصال وسطور التسليم والوثيقة الأصلية ويبطل الوثيقة الصادرة ويعيد احتساب الاستحقاق. لا تفعّل خيار إرجاع المخزون إلا عند التأكد من رجوع كامل الكميات المصروفة فعليًا إلى المستودع. راجع حجز الحملة من شاشة المخزون إذا لزم تعديله بعد الإلغاء.
+The development server is intended for local evaluation. For a shared installation, review the Arabic guides for [architecture and data flow](docs/ARCHITECTURE-AR.md), [LAN deployment](docs/DEPLOYMENT-AR.md) and [deployment checks](docs/DEPLOYMENT-CHECKLIST-AR.md). Run `php artisan ohon:check` to inspect server readiness.
